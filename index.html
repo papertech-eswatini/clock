@@ -986,6 +986,13 @@ body.nokey #setupMsg{display:block}
         'Your ' + (last.type === 'IN' ? 'Clock In' : 'Clock Out') + ' at ' + last.time + ' is recorded. Scans within 60 seconds are ignored.');
       afterResult(); return;
     }
+    // 11/04 Alan：沒打下班不能再打上班（16 小時內上一筆是上班就擋；超過 16 小時當作昨天忘了打下班，照舊放行並標 Missing Clock Out）。
+    // 多半是要下班卻按成上班，或同一個人按了兩次（10/22 Siyabonga 98 秒內兩次上班），給一顆「現在打下班」
+    if (type === 'IN' && last && last.type === 'IN' && ts - last.ts <= STALE_MS){
+      busy = false; failSound();
+      openInShow(name + ' ・ ' + id, last.time, function(){ clockOT = false; busy = true; localClock(card, 'OUT', id, name, photo, null, face); });
+      afterResult(); return;
+    }
     var flag = flagFor(type, last, ts), t = new Date(ts);
     rid = rid || uid();
     var item = { rid: rid, card: card, type: type, ts: ts, photo: photo, live: true, ot: clockOT, notBefore: flag ? ts + SWITCH_MS + 500 : 0 };
@@ -1003,6 +1010,12 @@ body.nokey #setupMsg{display:block}
     flush();
   }
 
+  function openInShow(who, lastTime, toOut){
+    show('bad', '✖ Not clocked: you are already clocked in', who,
+      'Your Clock In at ' + lastTime + ' has no Clock Out yet. Going home? Press Clock Out. If this is wrong, tell your supervisor.',
+      '', { label: 'Clock Out now', ms: 8000, fn: toOut });
+  }
+
   // 等後端判斷（沒同步資料、新卡）
   function serverClock(card, type, photo, rid){
     var ts = Date.now();
@@ -1017,6 +1030,9 @@ body.nokey #setupMsg{display:block}
           beep(440, 150);
           show('warn', 'Already clocked', res.name || '',
             'Your ' + (res.lastType === 'IN' ? 'Clock In' : 'Clock Out') + ' at ' + res.lastTime + ' is recorded. Scans within 60 seconds are ignored.');
+        } else if (res.code === 'OPEN_IN'){
+          failSound();
+          openInShow((res.name || '') + ' ・ ' + (res.id || ''), res.lastTime, function(){ clockOT = false; busy = true; serverClock(card, 'OUT', photo); });
         } else {
           failSound();
           var why = { OLDCARD: ['✖ Not clocked: old card', 'This card was replaced. Please ask HR for your new card.'],
@@ -1595,7 +1611,7 @@ body.nokey #setupMsg{display:block}
       if (o.sid === 'WRONG') faceQueueCheck(o, rid); else faceCheckDone(o, rid);
     }).catch(function(){});
   }
-  var FACE_QUEUE_BEFORE_MS = 180000, FACE_QUEUE_AFTER_MS = 90000;
+  var FACE_QUEUE_BEFORE_MS = 180000, FACE_QUEUE_AFTER_MS = 180000;   // 10/29 後面也放寬到 3 分鐘（10/27 Condile 那筆排隊的人 2 分 26 秒後才打卡）
   function faceClockedNear(pid, ts){
     return recent().some(function(x){ return x.id === pid && x.ts >= ts - FACE_QUEUE_BEFORE_MS && x.ts <= ts + FACE_QUEUE_AFTER_MS; });
   }
@@ -1622,6 +1638,7 @@ body.nokey #setupMsg{display:block}
   // 登錄時的前 5 組永遠保留，學到的最多再存 5 組（後端上限 10 組），新的換掉最舊的；同一人 12 小時最多學一次，會同步到雲端
   var FACE_LEARN_MIN = 0.2, FACE_LEARN_MAX = 0.42, FACE_LEARN_GAP = 0.15, FACE_KEEP = 5, FACE_MAX_SAMPLES = 10;
   var FACE_CARD_LEARN_MAX = 0.55;   // 有卡證明身分時可以學比較不像的臉
+  var FACE_LEARN_SAFE = 0.08;       // 新樣本要比最像的別人至少近這麼多才學
   var FACE_LEARN_COOLDOWN_H = 12, FACE_RETRY_MS = 50, FACE_AVG_N = 3, FACE_SIZE = 0;
   // 遠端微調（10/22 Alan：「給你權限，自我學習、自我精進，看每天要怎麼調整才能越來越快」）：
   // 每天的自我檢查可以在後端 Script Properties 的 FACE_CFG 改這些數字，平板同步時套用，不用改程式。
@@ -1643,6 +1660,13 @@ body.nokey #setupMsg{display:block}
     if (d < FACE_LEARN_MIN || d > (max || FACE_LEARN_MAX)) return;   // 太像＝已經有了；太不像＝不確定，不學
     var F = faceDb(), f = F.faces[id];
     if (!f || (f.lt && Date.now() - f.lt < FACE_LEARN_COOLDOWN_H * 3600e3)) return;
+    // 10/29：10/28 Ntobeko 刷臉被記成 Thembelihle，查 Face Data 有 39 組樣本比較像別人（例：Nosipho 學進了 10/26 排隊的 Zwelethu）。
+    // 刷卡時鏡頭拍到後面排隊的人，那張臉被當成卡主學進去。所以學之前再檢查兩件事：
+    // ①跟本人登錄時的樣本（前 FACE_KEEP 組）也要夠像，不能只像之前學到的（避免一路越學越偏）；
+    // ②比任何別人都明顯更像本人（差 FACE_LEARN_SAFE 以上），否則不學
+    if (faceMin(desc, f.d.slice(0, FACE_KEEP)) > (max || FACE_LEARN_MAX)) return;
+    var own = faceMin(desc, f.d), clash = Object.keys(F.faces).some(function(k){ return k !== id && faceMin(desc, F.faces[k].d) < own + FACE_LEARN_SAFE; });
+    if (clash) return;
     var v = Array.prototype.map.call(desc, function(x){ return +x.toFixed(4); });
     if (f.d.length >= FACE_MAX_SAMPLES) f.d.splice(FACE_KEEP, 1);
     f.d.push(v); f.lt = Date.now();
@@ -2028,7 +2052,7 @@ body.nokey #setupMsg{display:block}
   // 自動更新（Alan 10/16）：每 5 分鐘、以及 App 切回前景時，看 GitHub 上的版本號跟這頁一不一樣；
   // 不一樣就等沒人在打卡（沒在刷卡、沒在存、鏡頭關著、結果訊息已顯示超過 10 秒）再重新整理。
   // 斷網佇列存在平板裡，重新整理不會掉資料。每次上傳新版要把 APP_VER 改掉，平板才會換。
-  var APP_VER = '2026-10-27-1';
+  var APP_VER = '2026-11-04-1';
   var newVer = '';
   // ?setup 顯示目前版本，發現新版還沒換時也寫出來，一眼確認平板有沒有更新
   document.getElementById('appVer').textContent = APP_VER;
