@@ -58,6 +58,7 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:
 .camwrap.scan .guide{display:block}
 .face{position:absolute;left:50%;transform:translateX(-50%);top:16%;width:min(34%,30vh);aspect-ratio:3/4;
   border:3px dashed rgba(255,255,255,.6);border-radius:50%;pointer-events:none}
+.face.ok{border:4px solid #4ade80}
 .frame{position:absolute;left:50%;transform:translateX(-50%);top:60%;width:min(44%,36vh);aspect-ratio:1/1;max-height:32%;
   border:3px dashed rgba(255,214,0,.9);border-radius:16px;pointer-events:none}
 #faceOv{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;display:none}
@@ -608,7 +609,7 @@ body.nokey #setupMsg{display:block}
     if (it.notBefore && it.notBefore > Date.now()){ setTimeout(flush, it.notBefore - Date.now() + 50); return; }
     flushing = true;
     var p = it.uploaded ? Promise.resolve({ ok: true }) :
-      post({ action: 'clock', card: it.card, faceId: it.faceId || '', faceD: it.faceD, faceS: it.faceS, faceN: it.faceN, faceNF: it.faceNF, faceW: it.faceW, faceL: it.faceL, faceD2: it.faceD2, faceA: it.faceA, type: it.type, rid: it.rid, ts: it.ts, offline: !it.live, live: !!it.live, edited: it.edited || '', device: DEVICE, ot: !!it.ot });
+      post({ action: 'clock', card: it.card, faceId: it.faceId || '', faceD: it.faceD, faceS: it.faceS, faceN: it.faceN, faceNF: it.faceNF, faceW: it.faceW, faceL: it.faceL, faceD2: it.faceD2, faceA: it.faceA, faceH: it.faceH, type: it.type, rid: it.rid, ts: it.ts, offline: !it.live, live: !!it.live, edited: it.edited || '', device: DEVICE, ot: !!it.ot });
     p.then(function(res){
       if (!res.ok && res.code !== 'DUP'){
         // 後端拒收（例如舊卡）：記到最近紀錄讓人資看到，不再重送
@@ -684,7 +685,7 @@ body.nokey #setupMsg{display:block}
     if (mode && !busy && !(stream && video.readyState >= 2)){ modeAt = Date.now(); touchIdle(); }
     if (enrolling){ modeAt = Date.now(); touchIdle(); }   // 登錄人臉不倒數，按 Cancel 才離開
     if (mode && !busy && !enrolling){
-      var waited = Date.now() - modeAt, lim = faceTrying ? FACE_MODE_MS : MODE_MS;
+      var waited = Date.now() - modeAt, lim = faceTrying || faceHint === 'far' ? FACE_MODE_MS : MODE_MS;   // 太遠的人也多給時間走近
       var leftS = Math.max(0, Math.ceil((lim - waited) / 1000));
       if (waited > lim){
         var tried = faceTrying;
@@ -693,6 +694,10 @@ body.nokey #setupMsg{display:block}
         show('bad', tried ? '✖ Not clocked: card not read, face not recognised' : '✖ Not clocked: no card detected', '', 'Please tap Clock In or Clock Out and try again');
       } else if (Date.now() - lastShowAt < 3000){
         // 剛顯示過錯誤訊息，先讓員工看清楚
+      } else if (faceHint === 'far'){
+        showWaiting('warn', 'Step closer to the camera', 'Fill the circle with your face, or hold your card in the yellow box ・ ' + leftS + ' s left');
+      } else if (faceHint === 'near'){
+        showWaiting('warn', 'Step back a little', 'Keep your whole face inside the circle ・ ' + leftS + ' s left');
       } else if (faceTrying){
         showWaiting('', 'Recognising your face…', 'No card? Keep looking at the camera ・ ' + leftS + ' s left');
       } else if (waited > NUDGE_MS){
@@ -701,6 +706,7 @@ body.nokey #setupMsg{display:block}
         showWaiting('', 'Waiting for your card', 'NOT clocked yet ・ Hold your card in the yellow box ・ ' + leftS + ' s left');
       }
     }
+    document.querySelector('.face').classList.toggle('ok', !!mode && faceHint === 'ok');
     var left = document.getElementById('idleLeft');
     if (stream){
       var s = Math.ceil((idleAt - Date.now()) / 1000);
@@ -901,7 +907,7 @@ body.nokey #setupMsg{display:block}
         showWaiting('', 'Enrol a face', 'Scan the employee card, then look at the camera');
       } else { showWaiting('', 'Waiting for your card', 'NOT clocked yet ・ Hold your card in the yellow box'); faceIdStart(); }
     } else {
-      enrolling = false; modeOT = false; faceIdGen++; faceTrying = false;
+      enrolling = false; modeOT = false; faceIdGen++; faceTrying = false; faceHint = '';
       camwrap.classList.remove('scan');
       if (!keepResult) idleMsg();
     }
@@ -996,7 +1002,7 @@ body.nokey #setupMsg{display:block}
     var flag = flagFor(type, last, ts), t = new Date(ts);
     rid = rid || uid();
     var item = { rid: rid, card: card, type: type, ts: ts, photo: photo, live: true, ot: clockOT, notBefore: flag ? ts + SWITCH_MS + 500 : 0 };
-    if (face){ item.faceId = id; item.faceD = face.d; item.faceS = face.s; item.faceN = face.n; item.faceNF = face.nf; item.faceW = face.w; item.faceL = face.l; item.faceD2 = face.d2; item.faceA = face.a; }
+    if (face){ item.faceId = id; item.faceD = face.d; item.faceS = face.s; item.faceN = face.n; item.faceNF = face.nf; item.faceW = face.w; item.faceL = face.l; item.faceD2 = face.d2; item.faceA = face.a; item.faceH = face.h; }
     var q = queue(); q.push(item);
     if (!setQueue(q)){ item.photo = ''; if (!setQueue(q)){
       if (face){ busy = false; failSound(); show('bad', '✖ Not clocked: tablet storage full', '', 'Please use your card or tell HR.'); afterResult(); return; }
@@ -1475,7 +1481,10 @@ body.nokey #setupMsg{display:block}
   function faceDetect(src, loose, noMin){
     var o = loose ? { inputSize: 416, scoreThreshold: 0.3 } : { inputSize: faceDist0().size, scoreThreshold: 0.5 };
     var det = null, srcD = src;
+    faceSeenH = 0;
+    var seen = function(a){ (a || []).forEach(function(d){ faceSeenH = Math.max(faceSeenH, d.box.height / src.height); }); };
     return Promise.resolve(faceapi.detectAllFaces(src, new faceapi.TinyFaceDetectorOptions(o))).then(function(a){
+      seen(a);
       det = facePick(a, src, noMin);
       if (det || loose) return a;
       // 10/20 Alan：膚色深的同事刷臉特別慢（比對距離其實比較好，是光線暗時找不到臉）。
@@ -1483,7 +1492,7 @@ body.nokey #setupMsg{display:block}
       var e = document.createElement('canvas'); e.width = src.width; e.height = src.height;
       var g = e.getContext('2d'); g.filter = 'brightness(1.6) contrast(1.2)'; g.drawImage(src, 0, 0);
       return Promise.resolve(faceapi.detectAllFaces(e, new faceapi.TinyFaceDetectorOptions({ inputSize: o.inputSize, scoreThreshold: 0.4 })))
-        .then(function(b){ det = facePick(b, src, noMin); if (det) srcD = e; return b; });
+        .then(function(b){ seen(b); det = facePick(b, src, noMin); if (det) srcD = e; return b; });
     }).then(function(){
       if (!det) return null;
       return Promise.resolve(faceapi.extractFaces(srcD, [det])).then(function(f){
@@ -1633,6 +1642,9 @@ body.nokey #setupMsg{display:block}
   // 刷臉打卡（Alan 10/17：沒掃卡、掃臉也能過，只是久一點）：按了上班／下班後，掃卡的同時在背景認臉；
   // 只認登錄過的人，很有把握才算（FACE_ID_THR／FACE_ID_GAP），有卡先讀到就照刷卡。鏡頭裡有臉時倒數延長到 FACE_MODE_MS。
   // 認了幾次、幾次找不到臉、幾次有臉但沒把握（weak：距離大於 0.4；look-alike：跟第二像的人太接近），寫進 Face 欄查速度
+  // 11/06 Alan：員工不知道站多近最好打卡，提示他們靠近。臉高佔畫面 22% 到 75% 算剛好，圓圈變綠；太小叫走近，太大叫退一點。
+  // 22% 是暫定值（刷卡判定「臉清楚」是 15%，再留一點餘裕），Face 欄有記 face 百分比，有資料再調
+  var FACE_NEAR_MIN = 0.22, FACE_NEAR_MAX = 0.75, faceHint = '', faceSeenH = 0, faceMaxH = 0;
   var faceIdGen = 0, faceTrying = false, faceIdT0 = 0, faceIdN = 0, faceIdNF = 0, faceIdW = 0, faceIdL = 0, faceIdSecond = 0, faceIdAvg = false, faceLast = null, faceBest = null;
   // 自動學習（10/21）：很有把握認出來（或有卡證明是本人）、但這張臉跟已存的樣本有點不同（光線、角度、髮型），就多存一組。
   // 登錄時的前 5 組永遠保留，學到的最多再存 5 組（後端上限 10 組），新的換掉最舊的；同一人 12 小時最多學一次，會同步到雲端
@@ -1683,7 +1695,7 @@ body.nokey #setupMsg{display:block}
     return { best: best, second: second };
   }
   function faceIdStart(){
-    faceRecent = [];
+    faceRecent = []; faceHint = ''; faceMaxH = 0;
     var gen = ++faceIdGen; faceTrying = false; faceIdT0 = performance.now(); faceIdN = 0; faceIdNF = 0; faceIdW = 0; faceIdL = 0; faceIdSecond = 0; faceLast = null; faceBest = null;
     if (enrolling || !Object.keys(faceDb().faces).length) return;
     faceReady().then(function(){ faceIdTry(gen); }).catch(function(){});
@@ -1697,8 +1709,12 @@ body.nokey #setupMsg{display:block}
     faceDetect(c).then(function(r){
       if (gen !== faceIdGen || !mode || busy) return;
       faceIdN++;
-      if (!r){ faceIdNF++; faceTrying = false; setTimeout(function(){ faceIdTry(gen); }, FACE_RETRY_MS); return; }
+      faceMaxH = Math.max(faceMaxH, faceSeenH);
+      // 看得到臉但太小（比掃臉距離的下限還小，沒拿去比對）也算太遠
+      if (!r){ faceHint = faceSeenH > 0 ? 'far' : ''; faceIdNF++; faceTrying = false; setTimeout(function(){ faceIdTry(gen); }, FACE_RETRY_MS); return; }
       faceTrying = true;
+      var hH = r.detection.box.height / c.height;
+      faceHint = hH < FACE_NEAR_MIN ? 'far' : hH > FACE_NEAR_MAX ? 'near' : 'ok';
       faceLast = { r: r, c: c, at: Date.now() };
       var fq = faceQual(r, c); if (!faceBest || fq > faceBest.q) faceBest = { r: r, c: c, at: Date.now(), q: fq };
       var F = faceDb(), desc = r.descriptor, k = faceRank(F, desc), best = k.best, second = k.second, avg = false;
@@ -1735,7 +1751,7 @@ body.nokey #setupMsg{display:block}
     touchIdle();
     var photo = takePhoto(); flash();
     var rid = uid();
-    clockOT = modeOT; clockFace = { d: best.d, s: +((performance.now() - faceIdT0) / 1000).toFixed(1), n: faceIdN, nf: faceIdNF, w: faceIdW, l: faceIdL, d2: faceIdSecond, a: faceIdAvg ? 1 : 0 };
+    clockOT = modeOT; clockFace = { d: best.d, s: +((performance.now() - faceIdT0) / 1000).toFixed(1), n: faceIdN, nf: faceIdNF, w: faceIdW, l: faceIdL, d2: faceIdSecond, a: faceIdAvg ? 1 : 0, h: Math.round(faceMaxH * 100) };
     busy = true;
     setMode(null, true);
     localClock('', type, best.id, best.n, photo, rid, clockFace);
@@ -2052,7 +2068,7 @@ body.nokey #setupMsg{display:block}
   // 自動更新（Alan 10/16）：每 5 分鐘、以及 App 切回前景時，看 GitHub 上的版本號跟這頁一不一樣；
   // 不一樣就等沒人在打卡（沒在刷卡、沒在存、鏡頭關著、結果訊息已顯示超過 10 秒）再重新整理。
   // 斷網佇列存在平板裡，重新整理不會掉資料。每次上傳新版要把 APP_VER 改掉，平板才會換。
-  var APP_VER = '2026-11-04-1';
+  var APP_VER = '2026-11-06-1';
   var newVer = '';
   // ?setup 顯示目前版本，發現新版還沒換時也寫出來，一眼確認平板有沒有更新
   document.getElementById('appVer').textContent = APP_VER;
