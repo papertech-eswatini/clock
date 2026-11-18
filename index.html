@@ -1456,7 +1456,7 @@ body.nokey #setupMsg{display:block}
       return Promise.resolve(faceDetect(c)).then(function(){ return faceapi.detectFaceLandmarksTiny(c); })
         .then(function(){ return faceapi.computeFaceDescriptor(c); }).catch(function(){});
     }).then(function(){
-      faceModel('Model ready (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)');
+      faceModel('Model ready (' + ((Date.now() - t0) / 1000).toFixed(1) + ' s)' + healNote());
     }).catch(function(e){ faceP = null; faceModel('Model failed: ' + (e && e.message || e)); throw e; });
     return faceP;
   }
@@ -1580,8 +1580,9 @@ body.nokey #setupMsg{display:block}
       // 改用這次打卡過程中最清楚的那張臉（臉的大小 × 偵測分數最高），刷卡那張只在比較清楚時才用
       if (sessBest && (!r || faceQual(sessBest.r, sessBest.c) > faceQual(r, c))){ r = sessBest.r; c = sessBest.c; }
       var o = { ts: Date.now(), id: id, n: me.n, ms: Math.round(performance.now() - t1), thr: F.thr, card: 1 };
-      if (!r){ o.res = 'NOFACE'; o.img = faceThumb(c); }
+      if (!r){ o.res = 'NOFACE'; o.img = faceThumb(c); healMiss(); }
       else {
+        healOk(r, c);
         var q = r.descriptor, best = null;
         o.d = +faceMin(q, me.d).toFixed(3);
         Object.keys(F.faces).forEach(function(k){
@@ -1636,7 +1637,74 @@ body.nokey #setupMsg{display:block}
     var L = faceLog(); L.push(o); if (L.length > 200) L = L.slice(-200);
     if (!lsSet(FACELOG_STORE, L)){ L = L.slice(-50); lsSet(FACELOG_STORE, L); }
     renderFace();
-    if (rid) faceSend(rid, faceText(o));
+    if (rid) faceSend(rid, faceText(o) + healTag());
+  }
+
+  // 11/18 自救（Alan 同意）：11/13 平板認臉壞掉 5 天沒人發現。模型有載入，但每張照片都「找不到臉」（照片其實清楚），
+  // 最可能是 WebGL 掛掉，要重新整理頁面才會好。做法：
+  // ①最近一張很清楚、找得到臉的打卡畫面存在平板（每天換一次）當測試圖；
+  // ②刷卡時連續 HEAL_MISS_N 筆整個過程都找不到臉，就拿測試圖再認一次（同時看 WebGL 是不是 lost）；
+  //   測試圖也認不出來＝辨識壞了，等沒人打卡時自動重新整理。沒有測試圖時，連續 HEAL_MISS_NOSAMPLE 筆才重整。
+  // ③一天最多重整 HEAL_MAX_DAY 次、兩次至少隔 HEAL_GAP_MS；重整後第一筆刷卡的 Face 欄加「self-heal reload HH:MM」，
+  //   超過次數還是壞的，Face 欄加「self-heal failed」，每日刷臉微調排程看得到，寫卡請人去處理。
+  var HEAL_STORE = 'pte_clock_faceheal_v1', HEAL_SAMPLE = 'pte_clock_facetest_v1';
+  var HEAL_MISS_N = 6, HEAL_MISS_NOSAMPLE = 12, HEAL_MAX_DAY = 3, HEAL_GAP_MS = 2 * 3600 * 1000;
+  var healWant = false, healTesting = false;
+  function healDay(){ var d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
+  function healGet(){ var h = lsGet(HEAL_STORE, null) || {}; if (h.day !== healDay()){ h.day = healDay(); h.n = 0; h.failed = 0; } h.miss = h.miss || 0; return h; }
+  function healHM(t){ var d = new Date(t); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
+  function healNote(){ var h = healGet(); return h.at ? ' · self-heal reload ' + healHM(h.at) + ' (' + (h.n || 0) + ' today)' : ''; }
+  // 寫進 Face 欄的尾巴：重整後第一筆報一次；放棄後每筆都報
+  function healTag(){
+    var h = healGet(), t = '';
+    if (h.report){ t = ', self-heal reload ' + healHM(h.at); h.report = 0; lsSet(HEAL_STORE, h); }
+    if (h.failed) t += ', self-heal failed';
+    return t;
+  }
+  function healOk(r, c){
+    var h = healGet();
+    if (h.miss || h.failed){ h.miss = 0; h.failed = 0; lsSet(HEAL_STORE, h); }
+    // 很清楚的臉才當測試圖，一天換一次
+    try {
+      var s = lsGet(HEAL_SAMPLE, null);
+      if (r.detection.score >= 0.8 && r.detection.box.height >= c.height * 0.2 && (!s || Date.now() - s.at > 86400000))
+        lsSet(HEAL_SAMPLE, { at: Date.now(), img: c.toDataURL('image/jpeg', 0.8) });
+    } catch (e) {}
+  }
+  function healGlLost(){
+    try { var b = faceapi.tf.backend(); var gl = b && b.gpgpu && b.gpgpu.gl; return !!(gl && gl.isContextLost && gl.isContextLost()); } catch (e) { return false; }
+  }
+  // 拿測試圖再認一次：認得出臉＝辨識正常（那幾筆是真的沒拍到臉）；認不出＝壞了
+  function healSelfTest(){
+    var s = lsGet(HEAL_SAMPLE, null);
+    if (healGlLost()) return Promise.resolve(false);
+    if (!s || !s.img) return Promise.resolve(null);
+    return new Promise(function(ok){
+      var im = new Image();
+      im.onload = function(){
+        var t = document.createElement('canvas'); t.width = im.width; t.height = im.height;
+        t.getContext('2d').drawImage(im, 0, 0);
+        faceDetect(t, true, true).then(function(r){ ok(!!r); }, function(){ ok(false); });
+      };
+      im.onerror = function(){ ok(null); };
+      im.src = s.img;
+    });
+  }
+  function healMiss(){
+    var h = healGet(); h.miss++; lsSet(HEAL_STORE, h);
+    if (healTesting || healWant || h.failed || h.miss < HEAL_MISS_N) return;
+    healTesting = true;
+    healSelfTest().then(function(pass){
+      healTesting = false;
+      var h = healGet();
+      if (pass === true){ h.miss = 0; lsSet(HEAL_STORE, h); return; }          // 辨識正常
+      if (pass === null && h.miss < HEAL_MISS_NOSAMPLE) return;                 // 沒測試圖：再多等幾筆
+      if (h.n >= HEAL_MAX_DAY || (h.at && Date.now() - h.at < HEAL_GAP_MS)){
+        if (h.n >= HEAL_MAX_DAY){ h.failed = 1; lsSet(HEAL_STORE, h); }
+        return;
+      }
+      healWant = true; tryReload();
+    });
   }
 
   // 刷臉打卡（Alan 10/17：沒掃卡、掃臉也能過，只是久一點）：按了上班／下班後，掃卡的同時在背景認臉；
@@ -2068,7 +2136,7 @@ body.nokey #setupMsg{display:block}
   // 自動更新（Alan 10/16）：每 5 分鐘、以及 App 切回前景時，看 GitHub 上的版本號跟這頁一不一樣；
   // 不一樣就等沒人在打卡（沒在刷卡、沒在存、鏡頭關著、結果訊息已顯示超過 10 秒）再重新整理。
   // 斷網佇列存在平板裡，重新整理不會掉資料。每次上傳新版要把 APP_VER 改掉，平板才會換。
-  var APP_VER = '2026-11-06-1';
+  var APP_VER = '2026-11-18-1';
   var newVer = '';
   // ?setup 顯示目前版本，發現新版還沒換時也寫出來，一眼確認平板有沒有更新
   document.getElementById('appVer').textContent = APP_VER;
@@ -2084,8 +2152,11 @@ body.nokey #setupMsg{display:block}
     }).catch(function(){});
   }
   function tryReload(){
-    if (!newVer) return;
+    if (!newVer && !healWant) return;
     if (mode || busy || stream || Date.now() - lastShowAt < 10000) { setTimeout(tryReload, 15000); return; }
+    if (healWant){   // 認臉自救：記下這次重整，重整後第一筆刷卡回報
+      var h = healGet(); h.n = (h.n || 0) + 1; h.at = Date.now(); h.miss = 0; h.report = 1; lsSet(HEAL_STORE, h);
+    }
     // 先把暫存的舊檔換掉，再重新整理
     Promise.all([location.pathname, 'bg.webp'].map(function(u){ return fetch(u, { cache: 'reload' }).catch(function(){}); }))
       .then(function(){ location.reload(); });
