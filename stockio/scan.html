@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>掃員工證 Scan staff card</title>
+<meta name="theme-color" content="#0f766e">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+<style>
+/* PTE 掃卡入出庫的掃描視窗（2026-12-04）。看板頁開不了鏡頭，按「開鏡頭掃員工證」會跳出這一頁：
+   開即時鏡頭讀員工證 QR，讀到就把卡片代碼傳回打開它的看板頁（只傳給 Google 看板網域），然後自己關掉。
+   這一頁不存任何人的資料，也不連任何後端。 */
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:#0b1220;color:#111827;font-family:-apple-system,"Segoe UI","Microsoft JhengHei","PingFang TC",system-ui,sans-serif}
+.box{background:#fff;border-radius:20px;max-width:520px;margin:12px auto;box-shadow:0 24px 70px rgba(0,0,0,.45)}
+.hd{padding:16px 20px 8px}.hd b{display:block;font-size:21px}.hd span{font-size:13px;color:#4b5563}
+.cam{position:relative;margin:0 20px;background:#0a1628;border-radius:16px;overflow:hidden;aspect-ratio:4/3}
+.cam video{width:100%;height:100%;object-fit:cover}
+.cam.mirror video{transform:scaleX(-1)}
+.cam .frame{position:absolute;left:50%;top:50%;width:52%;aspect-ratio:1;transform:translate(-50%,-50%);border:3px solid #34d399;border-radius:16px;box-shadow:0 0 0 999px rgba(10,22,40,.3)}
+.cam .cd{position:absolute;right:10px;top:10px;background:rgba(0,0,0,.55);color:#fff;border-radius:999px;padding:3px 10px;font-size:13px;font-weight:700}
+.cam .done{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(15,118,110,.88);color:#fff;font-size:40px;font-weight:800}
+.cam .done.on{display:flex}
+.st{margin:10px 20px 0;min-height:44px;font-size:15px;font-weight:600;line-height:1.4}
+.st.ok{color:#0f766e}.st.bad{color:#b91c1c}.st.warn{color:#9a5b00}
+.ft{display:flex;gap:10px;justify-content:space-between;padding:10px 20px 18px;flex-wrap:wrap}
+.ft button{border:0;border-radius:12px;padding:12px 16px;font:700 15px inherit;font-family:inherit;background:#eef1f5;color:#111827}
+.ft button.pri{background:#0f766e;color:#fff}
+</style>
+</head>
+<body>
+<div class="box">
+  <div class="hd"><b>🪪 掃員工證 Scan staff card</b><span>把員工證背面的 QR 對準綠框 · Hold the QR on your card inside the green box</span></div>
+  <div class="cam" id="cam"><video id="v" playsinline muted></video><div class="frame"></div><div class="cd" id="cd"></div><div class="done" id="done">✔</div></div>
+  <div class="st" id="st"></div>
+  <div class="ft"><button id="flip">🔄 換鏡頭 Switch</button><button id="again" class="pri" style="display:none">再掃一次 Try again</button><button id="cancel">關閉 Close</button></div>
+</div>
+<script>
+(function(){
+  var APP_VER = '2026-12-04-2';
+  var CARD_RE = /^PT[EC]\d{4}-[A-Z0-9]{3,8}$/, SCAN_MS = 25000;
+  var PAGE_ORG = /^https:\/\/[\w.-]+\.googleusercontent\.com$/;
+  function $(i){ return document.getElementById(i); }
+  var page = null;   // 看板頁 { src, org }：等它回 sio-hi 才知道網域
+  var facing = localStorage.getItem('sio_cam') || 'environment', stream = null, loopT = 0, cdT = 0, endAt = 0, sent = false, nScan = 0, pending = '';
+  var video = $('v'), cvs = document.createElement('canvas'), cx = cvs.getContext('2d', { willReadFrequently: true });
+  var BD = null; try { if (window.BarcodeDetector) BD = new BarcodeDetector({ formats: ['qr_code'] }); } catch (e) { BD = null; }
+  function st(t, c){ $('st').textContent = t || ''; $('st').className = 'st ' + (c || ''); }
+
+  // 跟看板頁打招呼（不帶資料），它回 sio-hi 時記下它的網域，卡片只傳給那個網域
+  window.addEventListener('message', function(e){
+    var m = e.data || {};
+    if (!PAGE_ORG.test(e.origin) || m.pte !== 'sio-hi') return;
+    page = { src: e.source, org: e.origin };
+    if (pending) deliver(pending);
+  });
+  function hello(){ if (window.opener) try { window.opener.postMessage({ pte: 'sio-ready', ver: APP_VER }, '*'); } catch (e) {} }
+  function deliver(code){
+    if (!page){ pending = code; hello(); return; }
+    try { page.src.postMessage({ pte: 'sio-card', code: code }, page.org); } catch (e) {}
+    pending = '';
+    setTimeout(function(){ window.close(); }, 600);
+  }
+
+  function start(){
+    sent = false; $('done').className = 'done'; $('again').style.display = 'none';
+    $('cam').className = 'cam' + (facing === 'user' ? ' mirror' : '');
+    if (!window.opener){ st('請從看板的「開鏡頭掃員工證」打開這一頁 · Open this from the dashboard button', 'bad'); return; }
+    st('把員工證 QR 對準綠框 · Hold your card QR in the green box', '');
+    endAt = Date.now() + SCAN_MS; tick(); clearInterval(cdT); cdT = setInterval(tick, 250);
+    camOn().then(scan).catch(function(){ st('✖ 打不開鏡頭：請允許相機權限 · Camera blocked, please allow camera', 'bad'); });
+  }
+  function tick(){
+    var s = Math.max(0, Math.ceil((endAt - Date.now()) / 1000));
+    $('cd').textContent = s ? s + 's' : '';
+    if (!s && !sent){ stopAll(); st('✖ 沒讀到卡：拿近一點、避開反光 · No card read', 'bad'); $('again').style.display = 'inline-block'; }
+  }
+  function camOn(){
+    if (stream) return Promise.resolve();
+    return navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false }).then(function(s){
+      stream = s; video.srcObject = s; return video.play();
+    });
+  }
+  function stopAll(){ clearTimeout(loopT); clearInterval(cdT); $('cd').textContent = ''; if (stream){ stream.getTracks().forEach(function(t){ t.stop(); }); stream = null; } }
+  function scan(){
+    if (sent || Date.now() > endAt || !stream) return;
+    var next = function(){ loopT = setTimeout(scan, 90); };
+    if (!video.videoWidth) return next();
+    var got = function(code){
+      code = String(code || '').trim().toUpperCase();
+      if (!code) return next();
+      if (!CARD_RE.test(code)){ st('這不是員工證 · Not a staff card', 'warn'); return next(); }
+      sent = true; stopAll();
+      $('done').className = 'done on';
+      st('✔ 讀到了 Card read', 'ok');
+      if (navigator.vibrate) navigator.vibrate(60);
+      deliver(code);
+    };
+    if (BD && (++nScan % 4)){ BD.detect(video).then(function(a){ got(a && a[0] && a[0].rawValue); }, function(){ BD = null; next(); }); return; }
+    var w = video.videoWidth, h = video.videoHeight, k = Math.min(1, 640 / w);
+    cvs.width = Math.round(w * k); cvs.height = Math.round(h * k);
+    cx.drawImage(video, 0, 0, cvs.width, cvs.height);
+    var r = window.jsQR ? jsQR(cx.getImageData(0, 0, cvs.width, cvs.height).data, cvs.width, cvs.height, { inversionAttempts: 'attemptBoth' }) : null;
+    got(r && r.data);
+  }
+  $('cancel').onclick = function(){ stopAll(); window.close(); };
+  $('again').onclick = start;
+  $('flip').onclick = function(){ facing = facing === 'user' ? 'environment' : 'user'; localStorage.setItem('sio_cam', facing); stopAll(); start(); };
+  window.addEventListener('pagehide', stopAll);
+  hello(); start();
+})();
+</script>
+</body>
+</html>
