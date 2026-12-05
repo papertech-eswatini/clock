@@ -1,9 +1,10 @@
 {
   "name": "PTE 入出庫 Stock In/Out",
   "short_name": "PTE入出庫",
-  "start_url": "./?go=1",
+  "start_url": "./",
   "scope": "./",
-  "display": "browser",
+  "display": "standalone",
+  "orientation": "portrait",
   "background_color": "#0b1220",
   "theme_color": "#0f766e",
   "icons": [

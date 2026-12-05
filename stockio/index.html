@@ -1,40 +1,534 @@
-<!doctype html>
-<!-- PTE 掃卡入出庫 APP 入口（2026-12-04 Alan「這個頁面也是做成一個可以下載的 APP」）。
-     放 GitHub Pages：papertech-eswatini.github.io/clock/stockio/
-     手機／平板「加到主畫面」顯示「入出」圖示、名稱「PTE入出庫」；從主畫面打開（?go=1）直接跳到看板的掃卡入出庫頁。
-     即時鏡頭掃卡在同資料夾的 scan.html（看板頁按「開鏡頭掃員工證」跳出）。看板網址換了要改下面的 DASH。 -->
-<html lang="zh-Hant">
+<!DOCTYPE html>
+<html>
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>PTE入出庫</title>
-<meta name="apple-mobile-web-app-title" content="PTE入出庫">
-<meta name="application-name" content="PTE入出庫">
-<meta name="theme-color" content="#0f766e">
-<link rel="apple-touch-icon" href="icon-180.png">
-<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
-<link rel="manifest" href="manifest.json">
-<script>
-var DASH = 'https://script.google.com/a/macros/papertecheswatini.net/s/AKfycbyYkvfOCnRDyXTrTpzt4u8hzcscx3PtStV4eZ5PiXcWsTBz-6mc85tGuOuQBdWHjw_twA/exec?p=stockio';
-if (/[?&]go=1/.test(location.search) || navigator.standalone) location.replace(DASH);
-</script>
+<meta name="apple-mobile-web-app-title" content="PTE入出庫"><meta name="application-name" content="PTE入出庫"><meta name="theme-color" content="#0f766e">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<link rel="apple-touch-icon" href="icon-180.png"><link rel="icon" type="image/png" sizes="192x192" href="icon-192.png"><link rel="manifest" href="manifest.json">
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
 <style>
-body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0b1220;color:#fff;font-family:-apple-system,"Segoe UI",Roboto,"Microsoft JhengHei","Noto Sans TC",sans-serif;text-align:center}
-.w{padding:24px 16px;max-width:380px}
-img{width:96px;height:96px;border-radius:22px}
-h1{font-size:22px;margin:14px 0 4px}
-a.b{display:block;margin:22px 0 20px;padding:15px;border-radius:12px;background:#0f766e;color:#fff;text-decoration:none;font-size:17px;font-weight:700}
-p{margin:6px 0;color:#d1d5db;font-size:14px;line-height:1.6}
+:root{--bg:#eef1f5;--card:#fff;--ink:#111827;--sub:#4b5563;--line:#d1d5db;--in:#0f766e;--in-soft:#ccfbf1;--out:#b45309;--out-soft:#fef3c7;--red:#b91c1c;--blue:#1d4ed8;--mode:var(--in);--mode-soft:var(--in-soft)}
+body.out{--mode:var(--out);--mode-soft:var(--out-soft)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:"Microsoft JhengHei","PingFang TC","Noto Sans TC",system-ui,sans-serif}
+.app{max-width:520px;margin:0 auto;min-height:100vh;display:flex;flex-direction:column}
+.test{background:#111827;color:#fde68a;font-size:12px;text-align:center;padding:4px}
+header{background:var(--mode);color:#fff;padding:12px 16px;display:flex;align-items:center;gap:10px}
+header h1{font-size:18px;margin:0;flex:1}
+header small{display:block;font-weight:400;opacity:.9;font-size:12px}
+.who{background:rgba(255,255,255,.18);border-radius:999px;padding:6px 10px;font-size:13px;display:none;align-items:center;gap:6px}
+.who button{background:#fff;color:var(--mode);border:0;border-radius:999px;padding:3px 8px;font-size:12px;font-weight:700;font-family:inherit}
+main{flex:1;padding:14px}
+.screen{display:none}.screen.on{display:block}
+.card{background:var(--card);border-radius:14px;padding:16px;box-shadow:0 1px 3px rgba(0,0,0,.08);margin-bottom:12px}
+.muted{color:var(--sub);font-size:13px}
+.big{font-size:22px;font-weight:800}
+button{font-family:inherit;cursor:pointer}
+.btn{display:block;width:100%;border:0;border-radius:12px;padding:15px;font-size:17px;font-weight:700}
+.btn.pri{background:var(--mode);color:#fff}
+.btn.ghost{background:#fff;color:var(--ink);border:2px solid var(--line)}
+.btn:disabled{opacity:.5}
+.btn+.btn{margin-top:10px}
+.scanin{width:100%;border:3px solid var(--mode);border-radius:12px;padding:16px;font-size:20px;text-align:center;font-family:inherit;letter-spacing:1px}
+.lock{display:flex;gap:10px;background:#fff7ed;border:1px solid #fdba74;border-radius:12px;padding:10px 12px;font-size:13px;margin-top:12px}
+.err{background:#fef2f2;color:var(--red);border:1px solid #fecaca;border-radius:10px;padding:10px 12px;font-size:14px;margin:10px 0;display:none}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
+.seg button{border:2px solid var(--line);background:#fff;border-radius:12px;padding:14px 6px;font-size:18px;font-weight:800;color:var(--sub)}
+.seg button small{display:block;font-size:12px;font-weight:400}
+.seg button.on.in{background:var(--in);border-color:var(--in);color:#fff}
+.seg button.on.out{background:var(--out);border-color:var(--out);color:#fff}
+.search{width:100%;border:2px solid var(--line);border-radius:12px;padding:12px 14px;font-size:16px;margin-bottom:10px;font-family:inherit}
+.item{display:flex;align-items:center;gap:12px;background:#fff;border-radius:12px;padding:12px 14px;margin-bottom:8px;border:2px solid transparent;cursor:pointer}
+.item:active{border-color:var(--mode)}
+.item .code{font-weight:800;font-size:15px}
+.item .name{font-size:13px;color:var(--sub)}
+.item .per{margin-left:auto;text-align:right;font-size:12px;color:var(--sub);white-space:nowrap}
+.item .per b{display:block;font-size:16px;color:var(--ink)}
+.sel{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.sel .code{font-size:20px;font-weight:800}
+.chg{border:0;background:none;color:var(--blue);font-size:14px;text-decoration:underline}
+.perline{margin-top:8px;background:var(--mode-soft);border-radius:10px;padding:8px 12px;font-size:14px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.perline b{font-size:17px}
+.perline input{width:110px;border:2px solid var(--mode);border-radius:8px;padding:6px;font-size:17px;font-weight:800;text-align:center;font-family:inherit}
+.counter{display:grid;grid-template-columns:1fr 1.2fr 1fr;gap:10px;align-items:center;margin:6px 0 4px}
+.pm{height:96px;border:0;border-radius:16px;font-size:34px;font-weight:900;color:#fff;user-select:none}
+.pm small{display:block;font-size:13px;font-weight:600}
+.pm.minus{background:#6b7280}.pm.plus{background:var(--mode)}
+.pm:active{transform:scale(.96)}
+.units{text-align:center}.units .n{font-size:56px;font-weight:900;line-height:1}.units .u{font-size:13px;color:var(--sub)}
+.loose{display:flex;align-items:center;gap:8px;margin-top:4px}
+.loose input{flex:1;min-width:0;border:2px solid var(--line);border-radius:12px;padding:12px;font-size:24px;font-weight:800;text-align:center;font-family:inherit}
+.loose input:focus{outline:none;border-color:var(--mode)}
+.sm{width:56px;height:56px;border:2px solid var(--line);background:#fff;border-radius:12px;font-size:22px;font-weight:800}
+.warn{color:var(--red);font-size:13px;margin-top:6px;display:none}
+.total{display:flex;justify-content:space-between;align-items:baseline;border-top:2px dashed var(--line);margin-top:14px;padding-top:12px}
+.total .v{font-size:34px;font-weight:900;color:var(--mode)}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}.row2 .btn+.btn{margin-top:0}
+.bar{position:sticky;bottom:0;background:#fff;border-top:1px solid var(--line);padding:10px 14px;display:none;gap:10px;align-items:center}
+.bar.on{display:flex}.bar .cnt{flex:1;font-size:14px}.bar .cnt b{font-size:18px}
+.bar button{border:0;border-radius:12px;padding:12px 18px;font-size:16px;font-weight:800;background:var(--mode);color:#fff}
+.li{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid #e5e7eb}
+.li:last-child{border-bottom:0}.li .q{margin-left:auto;text-align:right}.li .q b{font-size:18px}
+.li .x{border:0;background:#fee2e2;color:var(--red);border-radius:8px;width:34px;height:34px;font-size:16px;flex:none}
+.ok{text-align:center;padding:22px 10px}
+.ok .c{width:84px;height:84px;border-radius:50%;background:var(--mode);color:#fff;font-size:46px;line-height:84px;margin:0 auto 12px}
+.ok .c.bad{background:var(--red)}
+.note{font-size:12px;color:var(--sub);line-height:1.6}
+.busy{position:fixed;inset:0;background:rgba(17,24,39,.45);display:none;align-items:center;justify-content:center;z-index:9}
+.busy.on{display:flex}.busy #busyTxt{background:#ffffff!important;color:#111827!important;border-radius:14px;padding:18px 22px;font-size:16px;font-weight:700;max-width:80%;text-align:center;box-shadow:0 6px 24px rgba(0,0,0,.35)}
+#cam{position:fixed;inset:0;z-index:20;background:rgba(5,12,24,.75);display:none;align-items:center;justify-content:center;padding:14px}
+#cam.on{display:flex}
+#cam .box{background:#fff;color:#111827;border-radius:20px;width:100%;max-width:520px;box-shadow:0 24px 70px rgba(0,0,0,.45)}
+#cam .hd{padding:16px 20px 8px}#cam .hd b{display:block;font-size:20px}#cam .hd span{font-size:13px;color:#4b5563}
+#cam .view{position:relative;margin:0 20px;background:#0a1628;border-radius:16px;overflow:hidden;aspect-ratio:4/3}
+#cam video{width:100%;height:100%;object-fit:cover}#cam .view.mirror video{transform:scaleX(-1)}
+#cam .frame{position:absolute;left:50%;top:50%;width:52%;aspect-ratio:1;transform:translate(-50%,-50%);border:3px solid #34d399;border-radius:16px;box-shadow:0 0 0 999px rgba(10,22,40,.3)}
+#cam .cd{position:absolute;right:10px;top:10px;background:rgba(0,0,0,.55);color:#fff;border-radius:999px;padding:3px 10px;font-size:13px;font-weight:700}
+#cam .st{margin:10px 20px 0;min-height:40px;font-size:15px;font-weight:600}
+#cam .ft{display:flex;gap:10px;justify-content:space-between;padding:10px 20px 18px}
+#cam .ft button{border:0;border-radius:12px;padding:12px 16px;font-size:15px;font-weight:700;background:#eef1f5;color:#111827}
+.modes{display:grid;gap:10px;margin:12px 0}.modes button{text-align:left;border:2px solid var(--line);background:#fff;border-radius:14px;padding:14px 16px;font-size:17px;font-weight:800}
+.modes button small{display:block;font-size:13px;font-weight:400;color:var(--sub);margin-top:4px}.modes button.on{border-color:var(--mode);background:var(--mode-soft)}
 </style>
 </head>
 <body>
-<div class="w">
-  <img src="icon-180.png" alt="PTE">
-  <h1>掃卡入出庫 Stock In / Out</h1>
-  <a class="b" id="go" href="#">打開 Open</a>
-  <p>加到主畫面：iPhone 按分享 → 加入主畫面；Android 按選單 → 加到主畫面。</p>
-  <p>Add to home screen: iPhone Share → Add to Home Screen; Android menu → Add to Home screen.</p>
+<div class="app">
+  <div class="test" id="devTag" style="display:none"></div>
+  <header>
+    <h1>掃卡入出庫 Stock In / Out<small id="hSub">請先掃員工證 Scan staff card</small></h1>
+    <div class="who" id="who"><span id="whoName"></span><button onclick="logout()">換人</button></div>
+  </header>
+  <main>
+    <section class="screen" id="s0">
+      <div class="card">
+        <div class="big" style="margin-bottom:4px">登記這台裝置 Register this device</div>
+        <div class="muted">第一次使用要先登記：選用法，再掃你的員工證。<br>First time only: choose how this device is used, then scan your staff card.</div>
+        <div class="modes">
+          <button id="mdP" class="on" onclick="pickMode('personal')">📱 我的手機 My own phone<small>綁給我，之後打開就是我；閒置 3 分鐘要再掃一次卡。Linked to me.</small></button>
+          <button id="mdS" onclick="pickMode('shared')">🖥 倉庫共用平板 Shared tablet<small>大家輪流用，每一筆都要先掃員工證，送出後自動登出。Everyone scans a card for each entry.</small></button>
+        </div>
+        <button class="btn pri" onclick="camOpen('bind')">📷 掃員工證登記 Scan card to register</button>
+        <div class="err" id="e0"></div>
+      </div>
+    </section>
+
+    <section class="screen" id="s1">
+      <div class="card">
+        <div class="big" style="margin-bottom:4px">① 掃員工證 Scan staff card</div>
+        <div class="muted" style="margin-bottom:12px">按「開鏡頭」對準員工證 QR，或用掃描槍掃。<br>Open the camera and show your card's QR, or use a scanner.</div>
+        <button class="btn pri" id="appScan" style="margin-bottom:10px" onclick="appScan()">📷 開鏡頭掃員工證 Scan with camera</button>
+        <input class="scanin" id="cardIn" placeholder="在這裡掃卡 Scan here" autocomplete="off" autocapitalize="characters" onkeydown="if(event.key==='Enter'){event.preventDefault();useCard(this.value)}">
+        <button class="btn ghost" style="margin-top:10px" onclick="document.getElementById('cfile').click()">📷 用相機拍員工證 Take a photo of the card</button>
+        <input id="cfile" type="file" accept="image/*" capture="environment" hidden onchange="readPhoto(this)">
+        <div class="err" id="e1"></div>
+        <div class="lock">🔒<div>沒掃卡不能操作。每一筆都記「誰、幾點」。閒置 3 分鐘自動登出。<br>Locked until a valid card is scanned. Logs out after 3 idle minutes.</div></div>
+      </div>
+    </section>
+
+    <section class="screen" id="s2">
+      <div class="seg">
+        <button class="in on" id="mIn" onclick="setMode('in')">⬇ 入庫<small>Stock In</small></button>
+        <button class="out" id="mOut" onclick="setMode('out')">⬆ 出庫<small>Stock Out</small></button>
+      </div>
+      <div class="muted" style="margin:-4px 0 8px">目前只開半成品 SFP Semi-finished only</div>
+      <input class="search" id="q" placeholder="🔍 搜尋碼或尺寸 Search code / size" oninput="renderList()">
+      <div class="err" id="e2"></div>
+      <div id="list"></div>
+    </section>
+
+    <section class="screen" id="s3">
+      <div class="card">
+        <div class="sel">
+          <div><div class="code" id="cCode"></div><div class="muted" id="cName"></div></div>
+          <button class="chg" onclick="go('s2')">換品項 Change</button>
+        </div>
+        <div class="perline" id="perLine"></div>
+      </div>
+      <div class="card">
+        <div class="muted" style="text-align:center" id="uHint">整板 Full units（按一下＝一板，不是一張）</div>
+        <div class="counter">
+          <button class="pm minus" onclick="addU(-1)">−1<small>板 unit</small></button>
+          <div class="units"><div class="n" id="uN">0</div><div class="u">板 units</div></div>
+          <button class="pm plus" onclick="addU(1)">+1<small>板 unit</small></button>
+        </div>
+        <div class="muted" style="margin-top:16px">尾數 Loose（不滿一板的零頭，自己打）</div>
+        <div class="loose">
+          <button class="sm" onclick="addL(-1)">−</button>
+          <input id="loose" type="number" inputmode="numeric" min="0" placeholder="0" oninput="calc()">
+          <button class="sm" onclick="addL(1)">+</button>
+        </div>
+        <div class="warn" id="warn">⚠ 尾數已經滿一板，請改按 +1 板。Loose qty is a full unit or more.</div>
+        <div class="total">
+          <div><div class="muted" id="totLbl">合計 Total</div><div class="muted" id="formula"></div></div>
+          <div class="v" id="tot">0</div>
+        </div>
+      </div>
+      <div class="row2">
+        <button class="btn ghost" onclick="resetCount()">歸零 Reset</button>
+        <button class="btn pri" onclick="addToList()">加入清單 Add</button>
+      </div>
+    </section>
+
+    <section class="screen" id="s4">
+      <div class="card">
+        <div class="big" id="cfTitle"></div>
+        <div class="muted" id="cfWho" style="margin:4px 0 8px"></div>
+        <div id="cfList"></div>
+      </div>
+      <div class="err" id="e4"></div>
+      <div class="row2">
+        <button class="btn ghost" onclick="go('s2')">繼續加 More</button>
+        <button class="btn pri" id="subBtn" onclick="submitAll()">確認送出 Submit</button>
+      </div>
+    </section>
+
+    <section class="screen" id="s5">
+      <div class="card ok">
+        <div class="c" id="okIcon">✓</div>
+        <div class="big" id="okTitle"></div>
+        <div id="okBody" style="text-align:left;margin-top:10px"></div>
+      </div>
+      <button class="btn pri" onclick="newRound()">同一人再做一筆 New entry</button>
+      <button class="btn ghost" onclick="logout()">結束並登出 Done</button>
+    </section>
+  </main>
+  <div class="bar" id="bar">
+    <div class="cnt">清單 List <b id="bCnt">0</b> 項</div>
+    <button onclick="openConfirm()">檢查送出 Review ›</button>
+  </div>
 </div>
-<script>document.getElementById('go').href = DASH;</script>
+<div id="cam"><div class="box">
+  <div class="hd"><b>🪪 掃員工證 Scan staff card</b><span>把員工證背面的 QR 對準綠框 · Hold the QR on your card inside the green box</span></div>
+  <div class="view" id="camView"><video id="camV" playsinline muted></video><div class="frame"></div><div class="cd" id="camCd"></div></div>
+  <div class="st" id="camSt"></div>
+  <div class="ft"><button onclick="camFlip()">🔄 換鏡頭 Switch</button><button onclick="camClose()">取消 Cancel</button></div>
+</div></div>
+<div class="busy" id="busy"><div id="busyTxt">處理中 Working…</div></div>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+<script>
+var API = "https://script.google.com/macros/s/AKfycbyM20YoYoXUcYAZJNAxLm6ZThoMLH2QQQNpUetu7w0iUAv-RSi6q85uVfzPV5bf_0k4BQ/exec";
+var APP_VER = '2026-12-05-1';
+var D = { items: { SFP: [] }, leyu: true };
+var DEV = { tok: localStorage.getItem('sio_tok') || '', mode: localStorage.getItem('sio_mode') || '', who: null }, PICK = 'personal';
+var TYPE = 'SFP';
+var S = { card: '', who: null, mode: 'in', item: null, u: 0, list: [], stock: null, plan: null };
+var idleT = null;
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+function busy(on, t) { $('busy').classList.toggle('on', !!on); $('busyTxt').textContent = t || '處理中 Working…'; }
+function err(id, m) { var e = $(id); e.style.display = m ? 'block' : 'none'; e.textContent = m || ''; }
+function emsg(e) { return String(e && e.message || e).replace(/^Exception:\s*/, '').replace(/^CHANGED\|/, ''); }
+var ACT = { stockIoCard: function (a) { return { action: 'card', card: a[0] }; }, stockIoStock: function (a) { return { action: 'stock', type: a[0] }; },
+  stockIoPlan: function (a) { return { action: 'plan', type: a[0], lines: a[1] }; }, stockIoIn: function (a) { return { action: 'in', card: a[0], type: a[1], lines: a[2] }; },
+  stockIoOut: function (a) { return { action: 'out', card: a[0], type: a[1], lines: a[2], sig: a[3] }; }, stockIoLabelData: function (a) { return { action: 'label', id: a[0] }; } };
+var PICKR = { stockIoCard: function (r) { return r.who; }, stockIoStock: function (r) { return r.stock; }, stockIoPlan: function (r) { return r.plan; }, stockIoLabelData: function (r) { return r.labels; } };
+function call(body) {
+  body.token = DEV.tok; if (!body.card && S.card) body.card = S.card;
+  return fetch(API, { method: 'POST', body: JSON.stringify(body) }).then(function (r) { return r.json(); }).then(function (r) {
+    if (r.ok === false) {
+      if (r.code === 'AUTH') { localStorage.removeItem('sio_tok'); DEV.tok = ''; setTimeout(boot, 50); }
+      var e = new Error((r.code === 'CHANGED' ? 'CHANGED|' : '') + (r.msg || r.code)); e.code = r.code; throw e;
+    }
+    return r;
+  });
+}
+function run(fn, args, ok, bad) {
+  call(ACT[fn](args)).then(function (r) { ok(PICKR[fn] ? PICKR[fn](r) : r); }, function (e) {
+    bad(e && /Failed to fetch|NetworkError/i.test(e.message) ? new Error('連不上伺服器，請檢查網路 No connection') : e);
+  });
+}
+function go(id) {
+  [].forEach.call(document.querySelectorAll('.screen'), function (s) { s.classList.toggle('on', s.id === id); });
+  $('bar').classList.toggle('on', S.list.length > 0 && (id === 's2' || id === 's3'));
+  window.scrollTo(0, 0);
+  if (id === 's1') setTimeout(function () { $('cardIn').focus(); }, 50);
+}
+function poke() { clearTimeout(idleT); if (S.who) idleT = setTimeout(function () { logout(); }, 180000); }
+document.addEventListener('pointerdown', poke); document.addEventListener('keydown', poke);
+
+/* ① 掃卡 */
+function useCard(v) {
+  v = String(v || '').trim().toUpperCase(); $('cardIn').value = '';
+  if (!v) return;
+  err('e1', ''); busy(true, '核對員工證 Checking card…');
+  run('stockIoCard', [v], function (w) {
+    busy(false); S.card = v; S.who = w;
+    $('who').style.display = 'flex'; $('whoName').textContent = '👤 ' + w.n + ' · ' + w.w;
+    head(); renderList(); go('s2'); poke();
+  }, function (e) { busy(false); err('e1', emsg(e)); $('cardIn').focus(); });
+}
+function readPhoto(inp) {
+  var f = inp.files && inp.files[0]; inp.value = '';
+  if (!f) return;
+  busy(true, '讀卡中 Reading card…');
+  var img = new Image(), url = URL.createObjectURL(f);
+  img.onload = function () {
+    var done = function (txt) { URL.revokeObjectURL(url); busy(false); if (txt) useCard(txt); else err('e1', '讀不到 QR，請拍近一點、拍清楚 Could not read the QR, please try closer'); };
+    var viaJs = function () {
+      if (!window.jsQR) return done('');
+      var sizes = [1200, 800, 1600];
+      for (var i = 0; i < sizes.length; i++) {
+        var k = Math.min(1, sizes[i] / Math.max(img.width, img.height)), c = document.createElement('canvas');
+        c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        var x = c.getContext('2d'); x.drawImage(img, 0, 0, c.width, c.height);
+        var r = jsQR(x.getImageData(0, 0, c.width, c.height).data, c.width, c.height, { inversionAttempts: 'attemptBoth' });
+        if (r && r.data) return done(r.data);
+      }
+      done('');
+    };
+    if (window.BarcodeDetector) { try { new BarcodeDetector({ formats: ['qr_code'] }).detect(img).then(function (a) { a && a[0] ? done(a[0].rawValue) : viaJs(); }, viaJs); return; } catch (e) {} }
+    viaJs();
+  };
+  img.onerror = function () { busy(false); err('e1', '照片打不開 Could not open the photo'); };
+  img.src = url;
+}
+function logout() {
+  clearTimeout(idleT);
+  S = { card: '', who: null, mode: 'in', item: null, u: 0, list: [], stock: null, plan: null };
+  document.body.classList.remove('out'); setSeg(); $('who').style.display = 'none'; $('bCnt').textContent = 0; head(); go('s1');
+}
+function head() {
+  $('hSub').textContent = !S.who ? '請先掃員工證 Scan staff card' : S.mode === 'in' ? '② 選要入庫的半成品 Pick item to stock in' : '② 選要出庫的半成品 Pick item to stock out';
+}
+
+/* ② 選東西 */
+function setSeg() { $('mIn').classList.toggle('on', S.mode === 'in'); $('mOut').classList.toggle('on', S.mode === 'out'); }
+function setMode(m) {
+  if (m === S.mode) return;
+  if (S.list.length && !confirm('清單會清空，確定切換？ Clear the list and switch?')) return;
+  S.list = []; $('bCnt').textContent = 0; S.mode = m;
+  document.body.classList.toggle('out', m === 'out'); setSeg(); head(); go('s2');
+  if (m === 'out') loadStock(); else renderList();
+}
+function loadStock() {
+  S.stock = null; renderList(); err('e2', '');
+  run('stockIoStock', [TYPE], function (s) { S.stock = s; renderList(); }, function (e) { err('e2', emsg(e)); });
+}
+function items() { return D.items[TYPE] || []; }
+function renderList() {
+  var q = $('q').value.trim().toLowerCase(), out = S.mode === 'out';
+  if (out && !S.stock) { $('list').innerHTML = '<div class="muted" style="text-align:center;padding:20px">讀 LEYU 在庫中… Loading stock…</div>'; return; }
+  var arr = items().filter(function (i) { return (!q || (i.c + ' ' + i.s).toLowerCase().indexOf(q) >= 0) && (!out || S.stock[i.c]); });
+  if (!q && !out) arr = arr.slice(0, 80);
+  $('list').innerHTML = arr.map(function (i) {
+    var right = out ? '在庫 in stock<b>' + S.stock[i.c].n + ' 板</b>' + S.stock[i.c].q
+      : (i.p ? '一板 per unit<b>' + i.p + '</b>' : '一板<b>未設</b>');
+    return '<div class="item" data-c="' + esc(i.c) + '"><div><div class="code">' + esc(i.c) + '</div><div class="name">' + esc(i.s || '') + '</div></div><div class="per">' + right + '</div></div>';
+  }).join('') || '<div class="muted" style="text-align:center;padding:20px">' + (out ? '沒有在庫的品項 Nothing in stock' : '找不到 No match') + '</div>';
+}
+document.addEventListener('click', function (e) { var it = e.target.closest('.item[data-c]'); if (it) pick(it.getAttribute('data-c')); });
+
+/* ③ 計數 */
+function pick(code) {
+  var it = items().filter(function (x) { return x.c === code; })[0];
+  S.item = { c: it.c, s: it.s, p: it.p }; S.u = 0; $('loose').value = '';
+  $('cCode').textContent = it.c; $('cName').textContent = it.s || '';
+  // 一板＝標準一板（上次整板入庫的張數）；入庫可以改，出庫照標準（12/04 Alan：出庫 +1 板＝標準一板，舊的大筆紀錄自動拆）
+  var canEdit = S.mode === 'in' || !it.p;
+  $('perLine').innerHTML = '一板 1 unit ＝ ' + (it.p ? '<b>' + it.p + '</b> <span class="muted">（上次整板入庫的張數）</span>' : '') +
+    '<input id="perIn" type="number" inputmode="numeric" min="1" value="' + (it.p || '') + '" oninput="S.item.p=+this.value||0;calc()" style="' + (it.p ? 'display:none' : '') + '">' +
+    (it.p ? (canEdit ? ' <button class="chg" onclick="this.style.display=\'none\';$(\'perIn\').style.display=\'\';$(\'perIn\').focus()">改 Edit</button>' : '')
+      : ' <span class="muted">這個碼沒有整板紀錄，請打一板多少</span>') +
+    (S.mode === 'out' ? '<div style="width:100%">在庫 In stock <b>' + S.stock[it.c].n + '</b> 筆，共 <b>' + S.stock[it.c].q + '</b>。從最舊的開始扣 Oldest first.</div>' : '');
+  $('uHint').textContent = S.mode === 'in' ? '整板 Full units（按一下＝一板，不是一張）' : '要出幾板 Units to take out（一板＝上面的標準數量）';
+  $('hSub').textContent = '③ 按板數＋打尾數 Count units + loose';
+  calc(); go('s3');
+}
+function addU(d) { S.u = Math.max(0, S.u + d); calc(); if (navigator.vibrate) navigator.vibrate(30); }
+function addL(d) { var el = $('loose'); el.value = Math.max(0, (+el.value || 0) + d) || ''; calc(); }
+function calc() {
+  var L = +$('loose').value || 0, p = S.item ? S.item.p : 0;
+  var tot = S.u * p + L, have = S.mode === 'out' && S.stock ? S.stock[S.item.c].q : Infinity;
+  $('uN').textContent = S.u;
+  $('totLbl').textContent = S.mode === 'in' ? '合計 Total' : '出庫合計 Taking out';
+  $('tot').textContent = tot;
+  $('formula').textContent = S.u + ' 板 × ' + p + ' ＋ ' + L;
+  var w = '';
+  if (p && S.u && L >= p) w = '⚠ 尾數已經滿一板，請改按 +1 板。Loose qty is a full unit or more.';
+  else if (tot > have) w = '⚠ 在庫只有 ' + have + '，不夠出 ' + tot + '。Not enough stock.';
+  $('warn').textContent = w; $('warn').style.display = w ? 'block' : 'none';
+}
+function resetCount() { S.u = 0; $('loose').value = ''; calc(); }
+function addToList() {
+  var L = +$('loose').value || 0, p = S.item.p;
+  if (!S.u && !L) { alert('數量是 0 Quantity is 0'); return; }
+  if (L !== Math.floor(L) || L < 0) { alert('尾數要是整數 Whole numbers only'); return; }
+  if (S.u && !(p > 0)) { alert('請打一板多少 Enter qty per unit'); return; }
+  if (S.u && L >= p) { alert('尾數不能滿一板，請按 +1 板'); return; }
+  if (S.mode === 'out' && S.stock && S.u * p + L > S.stock[S.item.c].q) { alert('在庫不夠 Not enough stock'); return; }
+  S.list.push({ code: S.item.c, s: S.item.s, per: p, u: S.u, loose: L });
+  $('bCnt').textContent = S.list.length; head(); go('s2');
+}
+
+/* ④ 確認 */
+function sig(plan) { return plan.map(function (p) { return p.err ? 'x' : p.full.map(function (r) { return r.sn + ':' + r.q; }).join(',') + '|' + (p.sp ? p.sp.sn + ':' + p.sp.q + '-' + p.sp.take : ''); }).join(';'); }
+function openConfirm() {
+  err('e4', '');
+  $('cfTitle').textContent = '④ 確認' + (S.mode === 'in' ? '入庫 Stock In' : '出庫 Stock Out');
+  $('cfWho').innerHTML = '👤 ' + esc(S.who.n) + ' · ' + esc(S.who.w) + '<br>' + (S.mode === 'in' ? '送出就直接寫進 LEYU，不用核准。Goes straight into LEYU.' : '系統照入庫日挑最舊的板（先進先出），送出就直接在 LEYU 出庫。Oldest pallets first.');
+  if (S.mode === 'in') { S.plan = null; drawConfirm(); go('s4'); return; }
+  busy(true, '挑最舊的板 Picking oldest pallets…');
+  run('stockIoPlan', [TYPE, S.list.map(function (l) { return { code: l.code, per: l.per, u: l.u, loose: l.loose }; })], function (plan) {
+    busy(false); S.plan = plan; drawConfirm(); go('s4');
+  }, function (e) { busy(false); alert(emsg(e)); });
+}
+function outLines(p) {
+  if (p.err) return '<span style="color:var(--red)">⚠ ' + esc(p.err) + '</span>';
+  return p.full.map(function (r) { return '⬆ ' + r.sn + '（' + r.d + ' 入）整板 ' + r.q; }).join('<br>') +
+    (p.sp ? (p.full.length ? '<br>' : '') + '✂ ' + p.sp.sn + '（' + p.sp.d + ' 入）拆出 ' + p.sp.take + '，原號剩 ' + p.sp.left : '');
+}
+function drawConfirm() {
+  var bad = false;
+  $('cfList').innerHTML = S.list.map(function (x, i) {
+    var p = S.plan && S.plan[i], tot = S.mode === 'in' ? x.u * x.per + x.loose : (p && !p.err ? p.tot : '—');
+    if (p && p.err) bad = true;
+    var det = S.mode === 'in' ? x.u + ' 板 × ' + x.per + ' ＋ 尾數 ' + x.loose : outLines(p);
+    return '<div class="li"><div><b>' + esc(x.code) + '</b> <span class="muted">' + esc(x.s || '') + '</span><div class="muted">' + det + '</div></div>' +
+      '<div class="q"><b>' + tot + '</b></div><button class="x" onclick="rm(' + i + ')">✕</button></div>';
+  }).join('');
+  $('subBtn').disabled = bad;
+}
+function rm(i) { S.list.splice(i, 1); $('bCnt').textContent = S.list.length; if (S.list.length) openConfirm(); else go('s2'); }
+
+/* ⑤ 送出 */
+function submitAll() {
+  err('e4', ''); $('subBtn').disabled = true;
+  if (S.mode === 'in') {
+    busy(true, '寫進 LEYU 中，請勿離開 Writing to LEYU, please wait…');
+    run('stockIoIn', [S.card, TYPE, S.list.map(function (l) { return { code: l.code, per: l.per, u: l.u, loose: l.loose }; })], function (r) {
+      busy(false); $('subBtn').disabled = false; showInDone(r);
+    }, function (e) { busy(false); $('subBtn').disabled = false; err('e4', emsg(e)); });
+  } else {
+    busy(true, '在 LEYU 出庫中，請勿離開 Stocking out in LEYU, please wait…');
+    var lines = S.list.map(function (l) { return { code: l.code, per: l.per, u: l.u, loose: l.loose }; });
+    run('stockIoOut', [S.card, TYPE, lines, sig(S.plan)], function (r) {
+      busy(false); $('subBtn').disabled = false; showOutDone(r);
+    }, function (e) {
+      busy(false); $('subBtn').disabled = false;
+      if (/CHANGED\|/.test(String(e && e.message || e))) { alert(emsg(e)); openConfirm(); } else err('e4', emsg(e));
+    });
+  }
+}
+function showInDone(r) {
+  var ok = r.leyu && r.leyu.ok;
+  $('okIcon').className = 'c' + (ok ? '' : ' bad'); $('okIcon').textContent = ok ? '✓' : '!';
+  $('okTitle').textContent = ok ? '已入庫 LEYU Stocked in' : '已登記，但沒直接入 LEYU Logged, not in LEYU yet';
+  $('okBody').innerHTML = '<div class="muted">單號 ' + esc(r.id) + '</div>' +
+    (ok ? '<div class="li"><div>流水號 Serials<div class="muted">' + esc((r.leyu.sn || []).join(', ')) + '</div></div></div>' +
+      '<button class="btn pri" style="margin-top:12px" data-pl="' + esc(r.id) + '" onclick="printLabels(this)">🖨 列印標籤 Print labels</button>'
+      : '<div class="err" style="display:block">' + esc(r.leyu && r.leyu.why || '') + '<br>助理會接手入庫 The assistant will take over.</div>');
+  S.list = []; $('bCnt').textContent = 0; go('s5'); armAutoOut();
+}
+function showOutDone(r) {
+  $('okIcon').className = 'c' + (r.ok ? '' : ' bad'); $('okIcon').textContent = r.ok ? '✓' : '!';
+  $('okTitle').textContent = r.ok ? '已出庫 LEYU Stocked out' : '做到一半停下來了 Partly done';
+  $('okBody').innerHTML = '<div class="muted">單號 ' + esc(r.id) + '</div>' + r.plan.map(function (p) {
+    return '<div class="li"><div><b>' + esc(p.code) + '</b><div class="muted">' + outLines(p) + '</div></div><div class="q"><b>' + p.tot + '</b></div></div>';
+  }).join('') + (r.ok ? '' : '<div class="err" style="display:block">' + esc(r.err) + '<br>已出庫 Done：' + esc(r.done.join(', ')) + '。請找助理 Please tell the assistant.</div>');
+  S.list = []; S.stock = null; $('bCnt').textContent = 0; go('s5'); armAutoOut();
+}
+var autoOut = 0;
+function armAutoOut() { clearTimeout(autoOut); if (DEV.mode === 'shared') autoOut = setTimeout(function () { if ($('s5').classList.contains('on')) logout(); }, 20000); }
+function newRound() { clearTimeout(autoOut); head(); go('s2'); if (S.mode === 'out') loadStock(); }
+
+/* 列印標籤：版面同入庫頁（A4 一頁 10 張） */
+function printLabels(btn) {
+  var id = btn.getAttribute('data-pl'), w = window.open('', '_blank');
+  if (!w) { alert('瀏覽器擋了新視窗，請允許彈出視窗 Please allow pop-ups'); return; }
+  w.document.write('<p style="font:16px Arial;padding:20px">產生標籤中 Preparing labels… ' + esc(id) + '</p>');
+  btn.disabled = true;
+  run('stockIoLabelData', [id], function (items) { btn.disabled = false; w.document.open(); w.document.write(labelHtml(id, items)); w.document.close(); },
+    function (e) { btn.disabled = false; w.document.body.innerHTML = '<p style="font:16px Arial;padding:20px;color:#b3261e">' + esc(emsg(e)) + '</p>'; });
+}
+function labelHtml(id, items) {
+  var css = '@page{size:A4 portrait;margin:5mm}html,body{margin:0;padding:0}body{font-family:"Segoe UI",Arial,"Microsoft JhengHei",sans-serif;font-size:13.5px;color:#000;-webkit-print-color-adjust:exact;print-color-adjust:exact}' +
+    '.page{page-break-after:always;break-after:page;display:grid;grid-template-columns:99mm 99mm;grid-template-rows:repeat(5,56mm);grid-auto-flow:column;column-gap:2mm;row-gap:1.5mm;width:200mm;height:286mm;overflow:hidden}' +
+    '.page:last-child{page-break-after:auto;break-after:auto}.label{width:99mm;height:56mm;box-sizing:border-box;border:.3mm solid rgb(31,45,37);border-radius:4mm;display:flex;overflow:hidden;page-break-inside:avoid;break-inside:avoid}' +
+    '.col{padding:1.8mm;box-sizing:border-box}.txt{flex:1 1 auto;min-width:0;overflow:hidden;display:flex;flex-direction:column;justify-content:center}.txt label{white-space:nowrap;overflow:hidden}.txt .b{font-weight:700;line-height:1.15;margin:.3mm 0}.txt .b span{font-weight:400;font-size:12px}' +
+    '.q{flex:0 0 41mm;width:41mm;padding:1mm;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center}.qr{width:39mm;height:39mm;flex:none}.qr canvas{display:block;width:39mm!important;height:39mm!important}' +
+    'label{display:block;line-height:5mm}.sn{margin-top:.5mm;white-space:nowrap;font-size:11px;max-width:39mm;overflow:hidden;text-align:center}.bar{padding:10px;font:14px Arial}@media print{.bar{display:none}}';
+  var js = 'var D=' + JSON.stringify(items).replace(/</g, '\\u003c') + ';' +
+    'function e(s){return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;")}' +
+    'var root=document.getElementById("root"),page;D.forEach(function(d,i){if(i%10===0){page=document.createElement("div");page.className="page";root.appendChild(page)}' +
+    'var v=JSON.stringify({id:d.sn}),el=document.createElement("div");el.className="label";' +
+    'el.innerHTML="<div class=\\"col txt\\">"+[["Supplier:",d.sup],["Warehouse:",d.wh],["ID:",d.id,21],["Chinese:",d.ch,17],["English:",d.en,17],["Qty/Unit:",d.qty],["Unit:",d.unit],["Stock In Date:",d.date]].map(function(t){return t[2]?"<label class=\\"b\\" data-fs=\\""+t[2]+"\\" style=\\"font-size:"+t[2]+"px\\"><span>"+e(t[0])+"</span>"+e(t[1])+"</label>":"<label>"+e(t[0]+t[1])+"</label>"}).join("")+' +
+    '"</div><div class=\\"col q\\"><div class=\\"qr\\"></div><label class=\\"sn\\"> Serial No.:"+e(v)+"</label></div>";page.appendChild(el);' +
+    'new QRCodeStyling({width:480,height:480,type:"canvas",data:v,margin:0,qrOptions:{typeNumber:0,mode:"Byte",errorCorrectionLevel:"H"},dotsOptions:{type:"classy",color:"#26249a"},cornersSquareOptions:{type:"dot",color:"#000000"},cornersDotOptions:{color:"#000000"},backgroundOptions:{color:"#ffffff"}}).append(el.querySelector(".qr"));' +
+    'var t=el.querySelector(".txt");' +
+    '[].forEach.call(t.querySelectorAll("label.b"),function(l){for(var f=+l.getAttribute("data-fs");l.scrollWidth>l.clientWidth+1&&f>12;f-=.5)l.style.fontSize=f+"px";if(l.scrollWidth>l.clientWidth+1)l.style.whiteSpace="normal"});' +
+    '[].forEach.call(t.querySelectorAll("label:not(.b)"),function(l){for(var f=13.5;l.scrollWidth>l.clientWidth+1&&f>9;f-=.5)l.style.fontSize=f+"px"});' +
+    'for(var k=0;t.scrollHeight>t.clientHeight+1&&k<8;k++)[].forEach.call(t.querySelectorAll("label"),function(l){l.style.fontSize=(parseFloat(getComputedStyle(l).fontSize)*0.95)+"px";l.style.lineHeight="1.15"})});' +
+    'setTimeout(function(){window.print()},900);';
+  return '<!DOCTYPE html><html><head><meta charset="utf-8"><title>' + esc(id) + ' labels</title><style>' + css + '</style>' +
+    '<script src="https://cdn.jsdelivr.net/npm/qr-code-styling@1.6.0-rc.1/lib/qr-code-styling.js"><\/script></head><body>' +
+    '<div class="bar">' + esc(id) + '：' + items.length + ' 張 labels　<button onclick="window.print()">🖨 列印 Print</button></div><div id="root"></div>' +
+    '<script>' + js + '<\/script></body></html>';
+}
+/* 即時鏡頭掃卡：BarcodeDetector（Android Chrome 內建）＋ jsQR 備用，跟打卡平板同一套 */
+var CARD_RE = /^PT[EC]\d{4}-[A-Z0-9]{3,8}$/, cam = { s: null, t: 0, cd: 0, end: 0, for: '', face: localStorage.getItem('sio_cam') || 'environment', n: 0 };
+var camCv = document.createElement('canvas'), camCx = camCv.getContext('2d', { willReadFrequently: true });
+var BD = null; try { if (window.BarcodeDetector) BD = new BarcodeDetector({ formats: ['qr_code'] }); } catch (e) { BD = null; }
+function camSt(t, c) { $('camSt').textContent = t || ''; $('camSt').style.color = c === 'bad' ? '#b91c1c' : c === 'ok' ? '#0f766e' : '#111827'; }
+function camOpen(forWhat) {
+  cam.for = forWhat || 'login'; $('cam').classList.add('on'); $('camView').className = 'view' + (cam.face === 'user' ? ' mirror' : '');
+  camSt('把員工證 QR 對準綠框 · Hold your card QR in the green box');
+  cam.end = Date.now() + 25000; clearInterval(cam.cd); cam.cd = setInterval(camTick, 250); camTick();
+  (cam.s ? Promise.resolve() : navigator.mediaDevices.getUserMedia({ video: { facingMode: cam.face, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false }).then(function (s) {
+    cam.s = s; $('camV').srcObject = s; return $('camV').play();
+  })).then(camScan).catch(function () { camSt('✖ 打不開鏡頭：請允許相機權限，或改用掃描槍 · Camera blocked', 'bad'); });
+}
+function camStop() { clearTimeout(cam.t); clearInterval(cam.cd); $('camCd').textContent = ''; if (cam.s) { cam.s.getTracks().forEach(function (t) { t.stop(); }); cam.s = null; } }
+function camClose() { camStop(); $('cam').classList.remove('on'); }
+function camFlip() { cam.face = cam.face === 'user' ? 'environment' : 'user'; localStorage.setItem('sio_cam', cam.face); camStop(); camOpen(cam.for); }
+function camTick() { var s = Math.max(0, Math.ceil((cam.end - Date.now()) / 1000)); $('camCd').textContent = s ? s + 's' : ''; if (!s) { camStop(); camSt('✖ 沒讀到卡：拿近一點、避開反光，再按一次 · No card read', 'bad'); } }
+function camScan() {
+  if (!cam.s || Date.now() > cam.end) return;
+  var v = $('camV'), next = function () { cam.t = setTimeout(camScan, 90); };
+  if (!v.videoWidth) return next();
+  var got = function (code) {
+    code = String(code || '').trim().toUpperCase();
+    if (!code) return next();
+    if (!CARD_RE.test(code)) { camSt('這不是員工證 · Not a staff card', 'bad'); return next(); }
+    camStop(); camSt('✔ 讀到了 Card read', 'ok'); if (navigator.vibrate) navigator.vibrate(60);
+    setTimeout(function () { $('cam').classList.remove('on'); if (cam.for === 'bind') bindWith(code); else useCard(code); }, 300);
+  };
+  if (BD && (++cam.n % 4)) { BD.detect(v).then(function (a) { got(a && a[0] && a[0].rawValue); }, function () { BD = null; next(); }); return; }
+  var k = Math.min(1, 640 / v.videoWidth); camCv.width = Math.round(v.videoWidth * k); camCv.height = Math.round(v.videoHeight * k);
+  camCx.drawImage(v, 0, 0, camCv.width, camCv.height);
+  var r = window.jsQR ? jsQR(camCx.getImageData(0, 0, camCv.width, camCv.height).data, camCv.width, camCv.height, { inversionAttempts: 'attemptBoth' }) : null;
+  got(r && r.data);
+}
+function appScan() { err('e1', ''); camOpen('login'); }
+
+/* 裝置登記與開機 */
+function pickMode(m) { PICK = m; $('mdP').classList.toggle('on', m === 'personal'); $('mdS').classList.toggle('on', m === 'shared'); }
+function bindWith(code) {
+  err('e0', ''); busy(true, '登記中 Registering…');
+  fetch(API, { method: 'POST', body: JSON.stringify({ action: 'bind', card: code, mode: PICK, device: navigator.userAgent.replace(/^Mozilla\/5\.0 \(([^)]*)\).*$/, '$1').slice(0, 100) }) })
+    .then(function (r) { return r.json(); }).then(function (r) {
+      busy(false);
+      if (!r.ok) { err('e0', r.msg || r.code); return; }
+      localStorage.setItem('sio_tok', r.token); localStorage.setItem('sio_mode', r.mode);
+      DEV.tok = r.token; DEV.mode = r.mode; boot();
+    }, function () { busy(false); err('e0', '連不上伺服器，請檢查網路 No connection'); });
+}
+function boot() {
+  if (!API) { go('s1'); err('e1', 'APP 還沒設定後端網址 Backend URL not set'); return; }
+  if (!DEV.tok) { go('s0'); return; }
+  busy(true, '連線中 Connecting…');
+  call({ action: 'hello' }).then(function (r) {
+    DEV.mode = r.mode; DEV.who = r.who; D.leyu = r.leyu;
+    $('devTag').style.display = 'block'; $('devTag').textContent = (r.mode === 'shared' ? '🖥 共用平板 Shared tablet' : '📱 ' + (r.who ? r.who.n : '') + ' 的手機') + ' · ' + APP_VER;
+    return call({ action: 'items' });
+  }).then(function (r) {
+    busy(false); D.items = r.items; logout();
+    if (!D.leyu) err('e1', '⚠ 直接寫 LEYU 沒開：入庫會交給助理，出庫不能用。Direct LEYU is off.');
+    if (DEV.mode === 'personal' && DEV.who) $('hSub').textContent = '請掃 ' + DEV.who.n + ' 的員工證解鎖 Scan your card to unlock';
+  }, function (e) { busy(false); if (DEV.tok) { go('s1'); err('e1', e.message); } });
+}
+boot();
+</script>
 </body>
 </html>
