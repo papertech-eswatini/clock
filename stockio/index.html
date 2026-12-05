@@ -15,10 +15,12 @@ body.out{--mode:var(--out);--mode-soft:var(--out-soft)}
 html,body{margin:0;background:var(--bg);color:var(--ink);font-family:"Microsoft JhengHei","PingFang TC","Noto Sans TC",system-ui,sans-serif}
 .app{max-width:520px;margin:0 auto;min-height:100vh;display:flex;flex-direction:column}
 .test{background:#111827;color:#fde68a;font-size:12px;text-align:center;padding:4px}
-header{background:var(--mode);color:#fff;padding:12px 16px;display:flex;align-items:center;gap:10px}
-header h1{font-size:18px;margin:0;flex:1}
+header{background:var(--mode);color:#fff;padding:10px 12px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px}
+header h1{font-size:18px;margin:0;flex:1 1 0;min-width:0}
 header small{display:block;font-weight:400;opacity:.9;font-size:12px}
-.who{background:rgba(255,255,255,.18);border-radius:999px;padding:6px 10px;font-size:13px;display:none;align-items:center;gap:6px}
+.hbtn{flex:none;background:rgba(255,255,255,.2);border:0;color:#fff;border-radius:10px;width:40px;height:40px;font-size:24px;font-weight:800;line-height:1;cursor:pointer}
+.hbtn:active{background:rgba(255,255,255,.35)}
+.who{order:5;flex-basis:100%;background:rgba(255,255,255,.18);border-radius:999px;padding:6px 10px;font-size:13px;display:none;align-items:center;justify-content:space-between;gap:6px}
 .who button{background:#fff;color:var(--mode);border:0;border-radius:999px;padding:3px 8px;font-size:12px;font-weight:700;font-family:inherit}
 main{flex:1;padding:14px}
 .screen{display:none}.screen.on{display:block}
@@ -97,8 +99,10 @@ button{font-family:inherit;cursor:pointer}
 <div class="app">
   <div class="test" id="devTag" style="display:none"></div>
   <header>
+    <button class="hbtn" id="backBtn" onclick="goBack()" title="上一步 Back" style="display:none">‹</button>
     <h1>掃卡入出庫 Stock In / Out<small id="hSub">請先掃員工證 Scan staff card</small></h1>
     <div class="who" id="who"><span id="whoName"></span><button onclick="logout()">換人</button></div>
+    <button class="hbtn" id="rfBtn" onclick="refreshAll()" title="重新整理 Refresh">↻</button>
   </header>
   <main>
     <section class="screen" id="s0">
@@ -209,7 +213,7 @@ button{font-family:inherit;cursor:pointer}
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
 <script>
 var API = "https://script.google.com/macros/s/AKfycbyM20YoYoXUcYAZJNAxLm6ZThoMLH2QQQNpUetu7w0iUAv-RSi6q85uVfzPV5bf_0k4BQ/exec";
-var APP_VER = '2026-12-05-1';
+var APP_VER = '2026-12-05-3';
 var D = { items: { SFP: [] }, leyu: true };
 var DEV = { tok: localStorage.getItem('sio_tok') || '', mode: localStorage.getItem('sio_mode') || '', who: null }, PICK = 'personal';
 var TYPE = 'SFP';
@@ -242,8 +246,24 @@ function run(fn, args, ok, bad) {
 function go(id) {
   [].forEach.call(document.querySelectorAll('.screen'), function (s) { s.classList.toggle('on', s.id === id); });
   $('bar').classList.toggle('on', S.list.length > 0 && (id === 's2' || id === 's3'));
+  $('backBtn').style.display = BACK[id] ? 'inline-block' : 'none';
   window.scrollTo(0, 0);
   if (id === 's1') setTimeout(function () { $('cardIn').focus(); }, 50);
+}
+/* 上一步（12/05 Alan）：選數量、確認、完成都回品項清單；鏡頭開著先關鏡頭 */
+var BACK = { s3: 's2', s4: 's2', s5: 's2' };
+function curScreen() { var s = document.querySelector('.screen.on'); return s ? s.id : ''; }
+function goBack() {
+  var cam = document.getElementById('cam');
+  if (cam && cam.classList.contains('on') && window.camClose) { camClose(); return; }
+  var c = curScreen();
+  if (c === 's5') { newRound(); return; }
+  if (BACK[c]) { head(); go(BACK[c]); }
+}
+/* 重新整理（12/05 Alan）：APP 先看有沒有新版，沒有就重讀品項與在庫；已掃的卡不登出 */
+function refreshAll() {
+  if (window.appRefresh) { appRefresh(); return; }
+  location.reload();
 }
 function poke() { clearTimeout(idleT); if (S.who) idleT = setTimeout(function () { logout(); }, 180000); }
 document.addEventListener('pointerdown', poke); document.addEventListener('keydown', poke);
@@ -513,6 +533,19 @@ function bindWith(code) {
       localStorage.setItem('sio_tok', r.token); localStorage.setItem('sio_mode', r.mode);
       DEV.tok = r.token; DEV.mode = r.mode; boot();
     }, function () { busy(false); err('e0', '連不上伺服器，請檢查網路 No connection'); });
+}
+/* ↻ 重新整理：GitHub 上有新版 APP 就換新版（重新打開頁面）；沒有就重讀品項和在庫，已掃的卡不登出 */
+function appRefresh() {
+  busy(true, '更新中，請稍等 Updating, please wait…');
+  fetch('index.html?v=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
+    var m = t.match(/var APP_VER = '([^']+)'/);
+    if (m && m[1] !== APP_VER) { location.reload(); return; }
+    return call({ action: 'items' }).then(function (r) {
+      D.items = r.items; busy(false);
+      if (S.mode === 'out' && S.who) loadStock(); else renderList();
+      if (navigator.vibrate) navigator.vibrate(30);
+    });
+  }).catch(function (e) { busy(false); alert('更新失敗，請檢查網路 Update failed: ' + (e && e.message || e)); });
 }
 function boot() {
   if (!API) { go('s1'); err('e1', 'APP 還沒設定後端網址 Backend URL not set'); return; }
