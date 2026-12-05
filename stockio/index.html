@@ -213,7 +213,7 @@ button{font-family:inherit;cursor:pointer}
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
 <script>
 var API = "https://script.google.com/macros/s/AKfycbyM20YoYoXUcYAZJNAxLm6ZThoMLH2QQQNpUetu7w0iUAv-RSi6q85uVfzPV5bf_0k4BQ/exec";
-var APP_VER = '2026-12-05-3';
+var APP_VER = '2026-12-05-4';
 var D = { items: { SFP: [] }, leyu: true };
 var DEV = { tok: localStorage.getItem('sio_tok') || '', mode: localStorage.getItem('sio_mode') || '', who: null }, PICK = 'personal';
 var TYPE = 'SFP';
@@ -387,7 +387,8 @@ function sig(plan) { return plan.map(function (p) { return p.err ? 'x' : p.full.
 function openConfirm() {
   err('e4', '');
   $('cfTitle').textContent = '④ 確認' + (S.mode === 'in' ? '入庫 Stock In' : '出庫 Stock Out');
-  $('cfWho').innerHTML = '👤 ' + esc(S.who.n) + ' · ' + esc(S.who.w) + '<br>' + (S.mode === 'in' ? '送出就直接寫進 LEYU，不用核准。Goes straight into LEYU.' : '系統照入庫日挑最舊的板（先進先出），送出就直接在 LEYU 出庫。Oldest pallets first.');
+  $('cfWho').innerHTML = '👤 ' + esc(S.who.n) + ' · ' + esc(S.who.w) + '<br>' + (D.approve ? (S.mode === 'in' ? '送出後等主管在看板入庫頁核准，核准才入 LEYU。Needs supervisor approval before LEYU.' : '系統照入庫日挑最舊的板（先進先出）。送出後等主管在看板入庫頁核准，核准時會再挑一次才出庫。Needs supervisor approval.')
+    : (S.mode === 'in' ? '送出就直接寫進 LEYU，不用核准。Goes straight into LEYU.' : '系統照入庫日挑最舊的板（先進先出），送出就直接在 LEYU 出庫。Oldest pallets first.'));
   if (S.mode === 'in') { S.plan = null; drawConfirm(); go('s4'); return; }
   busy(true, '挑最舊的板 Picking oldest pallets…');
   run('stockIoPlan', [TYPE, S.list.map(function (l) { return { code: l.code, per: l.per, u: l.u, loose: l.loose }; })], function (plan) {
@@ -431,7 +432,15 @@ function submitAll() {
     });
   }
 }
+function showPending(r, what) {
+  $('okIcon').className = 'c'; $('okIcon').textContent = '⏳';
+  $('okTitle').textContent = '已送出，等主管核准 Sent, awaiting approval';
+  $('okBody').innerHTML = '<div class="muted">單號 ' + esc(r.id) + '</div><div class="note" style="margin-top:8px">主管在看板「入庫登記」頁核准後才會' + what + '。<br>A supervisor approves it on the dashboard Stock-in page.</div>' +
+    (r.plan ? r.plan.map(function (p) { return '<div class="li"><div><b>' + esc(p.code) + '</b><div class="muted">' + outLines(p) + '</div></div><div class="q"><b>' + p.tot + '</b></div></div>'; }).join('') : '');
+  S.list = []; S.stock = null; $('bCnt').textContent = 0; go('s5'); if (window.armAutoOut) armAutoOut();
+}
 function showInDone(r) {
+  if (r.pending) { showPending(r, '寫入庫表、入 LEYU（流水號、標籤也在核准後才有）'); return; }
   var ok = r.leyu && r.leyu.ok;
   $('okIcon').className = 'c' + (ok ? '' : ' bad'); $('okIcon').textContent = ok ? '✓' : '!';
   $('okTitle').textContent = ok ? '已入庫 LEYU Stocked in' : '已登記，但沒直接入 LEYU Logged, not in LEYU yet';
@@ -442,6 +451,7 @@ function showInDone(r) {
   S.list = []; $('bCnt').textContent = 0; go('s5'); armAutoOut();
 }
 function showOutDone(r) {
+  if (r.pending) { showPending(r, '在 LEYU 出庫（核准時會再挑一次最舊的板）'); return; }
   $('okIcon').className = 'c' + (r.ok ? '' : ' bad'); $('okIcon').textContent = r.ok ? '✓' : '!';
   $('okTitle').textContent = r.ok ? '已出庫 LEYU Stocked out' : '做到一半停下來了 Partly done';
   $('okBody').innerHTML = '<div class="muted">單號 ' + esc(r.id) + '</div>' + r.plan.map(function (p) {
@@ -552,7 +562,7 @@ function boot() {
   if (!DEV.tok) { go('s0'); return; }
   busy(true, '連線中 Connecting…');
   call({ action: 'hello' }).then(function (r) {
-    DEV.mode = r.mode; DEV.who = r.who; D.leyu = r.leyu;
+    DEV.mode = r.mode; DEV.who = r.who; D.leyu = r.leyu; D.approve = !!r.approve;
     $('devTag').style.display = 'block'; $('devTag').textContent = (r.mode === 'shared' ? '🖥 共用平板 Shared tablet' : '📱 ' + (r.who ? r.who.n : '') + ' 的手機') + ' · ' + APP_VER;
     return call({ action: 'items' });
   }).then(function (r) {
