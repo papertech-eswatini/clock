@@ -528,6 +528,7 @@ function boot() {
     if (DEV.mode === 'personal' && DEV.who) $('hSub').textContent = '請掃 ' + DEV.who.n + ' 的員工證解鎖 Scan your card to unlock';
   }, function (e) { busy(false); if (DEV.tok) { go('s1'); err('e1', e.message); } });
 }
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(function () {});
 boot();
 </script>
 </body>
