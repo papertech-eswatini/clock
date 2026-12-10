@@ -1532,16 +1532,49 @@ body.nokey #setupMsg{display:block}
   }
   // 比對結果寫進 Clock Log「Face」欄（10/16 Alan：試用就先上線，HR 篩 Not match 查照片）
   var FACEQ_STORE = 'pte_clock_faceq_v1', faceFlushing = false;
-  function faceText(o){   // 自我查核結果一起寫進 Face 欄，每天的檢查從試算表算準確率
-    return faceText0(o) + (o.sid ? ', face-only ' + o.sid.toLowerCase() + (o.sid === 'WRONG' || o.sid === 'QUEUE' ? ' (' + o.on + ')' : '') : '');
+  // 12/10 Alan「以刷卡為主、認臉只防代打卡」：刷卡那筆只寫「跟卡主本人像不像」（一對一），不再寫 looks like 某人。
+  // 一對多的自我查核還是在背景算：只靠臉會很有把握認成別人時，問題出在「被認成的那個人」的樣本，
+  // 寫成 risky sample (名字)，不是說打卡的人有問題；同一人 7 天被這樣認到 FACE_PAUSE_N 次就暫停他刷臉打卡（只能刷卡）
+  function faceText(o){
+    var t = '';
+    if (o.sid === 'RIGHT' || o.sid === 'UNSURE') t = ', face-only ' + o.sid.toLowerCase();
+    else if (o.sid === 'QUEUE') t = ', face-only queue (' + o.on + ')';
+    else if (o.sid === 'WRONG') t = ', risky sample (' + o.on + ')';
+    return faceText0(o) + t;
   }
   function faceText0(o){
     var d = function(v){ return ' (' + Number(v).toFixed(2) + ')'; };
     if (o.res === 'MATCH') return 'Match' + d(o.d);
     if (o.res === 'NOMATCH') return 'Not match' + d(o.d);
-    if (o.res === 'OTHER') return 'Not match, looks like ' + o.on + d(o.od);
     if (o.res === 'UNCLEAR') return 'Unclear' + d(o.d);
     return 'Face not readable';
+  }
+  // 12/10：樣本一致性。登錄或學到的樣本，要跟同一人至少另一組樣本很像（< FACE_SAMPLE_OK）才拿來比；
+  // 離群的那組（拍到別人、太暗太糊）不用。12/10 查 Face Data：Muzi PTC0001 只有 3 組，其中 1 組離另外 2 組 0.77；
+  // 另有 9 人各有 1 到 2 組離群（含 11/10 認錯的 Linda、Ntokozo）。資料不刪，只是比對時跳過
+  var FACE_SAMPLE_OK = 0.45, FACE_PAUSE_N = 2, FACE_PAUSE_DAYS = 7, FACE_PICK_STORE = 'pte_clock_facepick_v1';
+  function faceUse(f){
+    var d = (f && f.d) || [];
+    if (d.length < 2) return { d: d, ok: false, drop: 0 };
+    var keep = d.filter(function(a, i){ return d.some(function(b, j){ return j !== i && faceDist(a, b) < FACE_SAMPLE_OK; }); });
+    return keep.length >= 2 ? { d: keep, ok: true, drop: d.length - keep.length } : { d: d, ok: false, drop: 0 };
+  }
+  // 刷卡時「只靠臉會很有把握認成 X」的紀錄（X＝被認成的人）；X 重新登錄後舊紀錄不算
+  function facePickAdd(id){
+    var L = lsGet(FACE_PICK_STORE, []), now = Date.now();
+    L = L.filter(function(x){ return now - x.ts < FACE_PAUSE_DAYS * 86400e3; });
+    L.push({ id: id, ts: now }); lsSet(FACE_PICK_STORE, L.slice(-300));
+  }
+  function facePickN(id, f, L){
+    var since = Math.max(Date.now() - FACE_PAUSE_DAYS * 86400e3, f && f.at ? Number(new Date(f.at)) || 0 : 0);
+    return (L || lsGet(FACE_PICK_STORE, [])).filter(function(x){ return x.id === id && x.ts > since; }).length;
+  }
+  // 刷臉打卡名單：樣本不一致（不到 2 組彼此像的）或最近 7 天常被誤認，就先只能刷卡，重新登錄後恢復
+  function facePaused(id, f, u, L){
+    u = u || faceUse(f);
+    if (!u.ok || u.d.length < 3) return 'samples not consistent';   // 刷臉要有 3 組以上彼此像的樣本（登錄時的標準）
+    var n = facePickN(id, f, L);
+    return n >= FACE_PAUSE_N ? 'mistaken for others ' + n + 'x' : '';
   }
   // 等打卡紀錄確定成立（沒在存、最近紀錄裡有這一筆）才排上傳；60 秒內重掃那種沒有紀錄的就不送
   function faceSend(rid, text, n){
@@ -1586,21 +1619,20 @@ body.nokey #setupMsg{display:block}
       else {
         healOk(r, c);
         var q = r.descriptor, best = null;
-        o.d = +faceMin(q, me.d).toFixed(3);
+        o.d = +faceMin(q, faceUse(me).d).toFixed(3);
         Object.keys(F.faces).forEach(function(k){
           if (k === id) return;
-          var d = faceMin(q, F.faces[k].d);
+          var d = faceMin(q, faceUse(F.faces[k]).d);
           if (!best || d < best.d) best = { id: k, n: F.faces[k].n, d: d };
         });
         if (best){ o.od = +best.d.toFixed(3); o.on = best.n; }
-        // 標記只在證據夠強時才說「不像本人」：
-        // Match＝本人最像；Not match, looks like＝刷臉規則會很有把握地認成別人；Not match＝離本人很遠（> 0.6）；其他都寫 Unclear
-        // 10/23：「不像」兩種都要臉拍得清楚（偵測分數 ≥ 0.7、臉高 ≥ 15%）才說；10/22 Vusi 卡片整張擋住臉卻寫 Not match (0.72)
+        // 12/10 改一對一：標記只看跟卡主本人像不像，不管別人。
+        // Match＝跟本人 ≤ 門檻；Not match＝臉拍得清楚（偵測分數 ≥ 0.7、臉高 ≥ 15%）且離本人很遠（> 0.6）；
+        // 不清楚又很遠＝Face not readable（10/22 Vusi 卡片整張擋住臉）；其他都寫 Unclear。只標記，不擋打卡、不改打卡人
         var clear = r.detection.score >= 0.7 && r.detection.box.height >= c.height * 0.15;
         o.clear = clear ? 1 : 0;
-        if (o.d <= F.thr && (!best || best.d >= o.d)) o.res = 'MATCH';
-        else if (clear && best && best.d <= FACE_ID_THR && o.d - best.d >= FACE_ID_GAP) o.res = 'OTHER';
-        else if (clear && o.d > 0.6 && (!best || best.d > 0.5)) o.res = 'NOMATCH';
+        if (o.d <= F.thr) o.res = 'MATCH';
+        else if (clear && o.d > 0.6) o.res = 'NOMATCH';
         else if (!clear && o.d > 0.6) o.res = 'NOFACE';   // 臉被擋或太糊，只看到一部分
         else o.res = 'UNCLEAR';
         // 自我查核（10/23 改）：最像的是不是卡片上的本人。right＝最像的是本人（≤ 0.5）；
@@ -1638,6 +1670,7 @@ body.nokey #setupMsg{display:block}
     })();
   }
   function faceCheckDone(o, rid){
+    if (o.sid === 'WRONG' && o.oid) facePickAdd(o.oid);   // 排隊的人（QUEUE）不算
     var L = faceLog(); L.push(o); if (L.length > 200) L = L.slice(-200);
     if (!lsSet(FACELOG_STORE, L)){ L = L.slice(-50); lsSet(FACELOG_STORE, L); }
     renderFace();
@@ -1790,10 +1823,13 @@ body.nokey #setupMsg{display:block}
     faceOp('save', id);
   }
   var faceRecent = [];
+  // 刷臉打卡（一對多）：只比一致的樣本，暫停名單上的人不參加（他們只能刷卡）
   function faceRank(F, desc){
-    var best = null, second = null;
+    var best = null, second = null, P = lsGet(FACE_PICK_STORE, []);
     Object.keys(F.faces).forEach(function(k){
-      var d = faceMin(desc, F.faces[k].d), o = { id: k, n: F.faces[k].n, d: d };
+      var u = faceUse(F.faces[k]);
+      if (facePaused(k, F.faces[k], u, P)) return;
+      var d = faceMin(desc, u.d), o = { id: k, n: F.faces[k].n, d: d };
       if (!best || d < best.d){ second = best; best = o; } else if (!second || d < second.d) second = o;
     });
     return { best: best, second: second };
@@ -1889,6 +1925,14 @@ body.nokey #setupMsg{display:block}
         showWaiting('bad', 'Face not clear (' + got.length + ' / 5)', 'Come closer, face the light, take off cap or glasses, then scan the card again');
         return;
       }
+      // 12/10：連拍的幾組要彼此像（同一張臉），離群的丟掉；剩不到 3 組就請他重拍（11/30 Muzi 登錄 3 組，有 1 組不像另外 2 組）
+      var u = faceUse({ d: got });
+      if (!u.ok || u.d.length < 3){
+        beep(220, 300); lastText = '';
+        showWaiting('bad', 'Photos do not match each other', 'Only one person in front of the camera, keep still, face the light, then scan the card again');
+        return;
+      }
+      got = u.d;
       var F = faceDb(); F.faces[id] = { n: name, d: got, at: Date.now() };
       if (!lsSet(FACE_STORE, F)){ beep(220, 300); showWaiting('bad', 'Tablet storage full', 'Clear results and try again'); return; }
       beep(880, 120); setTimeout(function(){ beep(1320, 160); }, 140);
@@ -1923,8 +1967,10 @@ body.nokey #setupMsg{display:block}
     document.getElementById('fMs').textContent = n ? (ms / n / 1000).toFixed(1) : '-';
     var fl = document.getElementById('faceList'); fl.innerHTML = '';
     Object.keys(F.faces).sort(function(a, b){ return F.faces[a].n < F.faces[b].n ? -1 : 1; }).forEach(function(id){
-      var p = per[id] || { n: 0, bad: 0 }, tr = document.createElement('tr');
-      [F.faces[id].n, id, F.faces[id].d.length, p.n, p.bad].forEach(function(v){ var td = document.createElement('td'); td.textContent = v; tr.appendChild(td); });
+      var p = per[id] || { n: 0, bad: 0 }, tr = document.createElement('tr'), u = faceUse(F.faces[id]), why = facePaused(id, F.faces[id], u);
+      // 12/10：暫停刷臉的人名字後面寫原因，請他重新登錄；樣本數後面寫有幾組沒在用
+      [F.faces[id].n + (why ? ' ⏸ card only: ' + why + ', please re-enrol' : ''), id, F.faces[id].d.length + (u.drop ? ' (' + u.drop + ' unused)' : ''), p.n, p.bad].forEach(function(v){ var td = document.createElement('td'); td.textContent = v; tr.appendChild(td); });
+      if (why) tr.style.color = '#ffb74d';
       var td = document.createElement('td'), b = document.createElement('button');
       b.textContent = faceDelArm === id ? 'Tap again to delete' : 'Delete';
       b.onclick = function(){
@@ -2001,11 +2047,7 @@ body.nokey #setupMsg{display:block}
       });
       var txt = a.length ? (pick ? '' : 'Face too far (needs ' + Math.round(D.min * 100) + '% of the picture) ・ ') : 'No face ・ ';
       if (r){
-        var F = faceDb(), best = null, second = null;
-        Object.keys(F.faces).forEach(function(k){
-          var d = faceMin(r.descriptor, F.faces[k].d), o = { n: F.faces[k].n, d: d };
-          if (!best || d < best.d){ second = best; best = o; } else if (!second || d < second.d) second = o;
-        });
+        var k3 = faceRank(faceDb(), r.descriptor), best = k3.best, second = k3.second;   // 跟刷臉打卡同一套（暫停名單不算）
         if (best) txt += best.n + ' (' + best.d.toFixed(2) + ') ' +
           (best.d <= FACE_ID_THR && (!second || second.d - best.d >= FACE_ID_GAP) ? '✔ would clock in' : '✖ not sure') + ' ・ ';
       }
@@ -2173,7 +2215,7 @@ body.nokey #setupMsg{display:block}
   // 自動更新（Alan 10/16）：每 5 分鐘、以及 App 切回前景時，看 GitHub 上的版本號跟這頁一不一樣；
   // 不一樣就等沒人在打卡（沒在刷卡、沒在存、鏡頭關著、結果訊息已顯示超過 10 秒）再重新整理。
   // 斷網佇列存在平板裡，重新整理不會掉資料。每次上傳新版要把 APP_VER 改掉，平板才會換。
-  var APP_VER = '2026-11-25-1';
+  var APP_VER = '2026-12-10-1';
   var newVer = '';
   // ?setup 顯示目前版本，發現新版還沒換時也寫出來，一眼確認平板有沒有更新
   document.getElementById('appVer').textContent = APP_VER;
